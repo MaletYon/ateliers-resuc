@@ -244,14 +244,91 @@
     cadre("progression", h);
   }
 
+  // ------------------------------------------------------------ formation continue : relevé de notes annuel (bulletin)
+  // Un relevé par année civile : les modules sont les matières, une colonne par trimestre (meilleure note du trimestre),
+  // puis le détail daté de chaque tentative. Espaces de signature (cours.yaml formation_continue.releve.signataires,
+  // « qualité|nom ») et QR code portant le résumé et son empreinte SHA-256. Téléchargement : impression en PDF.
+  var STYLE_REL = "@page{size:A4 portrait;margin:12mm}" +
+    "body.mode-rel header.barre,body.mode-rel footer.pied,body.mode-rel nav.menu,body.mode-rel .message{display:none !important}body.mode-rel,body.mode-rel main{background:#fff !important}body.mode-rel main{max-width:none;padding:0}" +
+    ".rel{max-width:186mm;margin:0 auto 16px;background:#fff;color:#1e1e1e;padding:8mm;font-family:'Times New Roman',Times,serif;font-size:10.5pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}" +
+    ".rel-haut{display:flex;align-items:center;gap:6mm;border-bottom:2px solid #012F6B;padding-bottom:3mm}.rel-haut img{height:18mm}.rel-haut img.rel-my{height:11mm}.rel-haut div{flex:1;text-align:center}" +
+    ".rel-haut p{margin:0;font-weight:700;font-size:11pt}.rel-haut h1{margin:1mm 0 0;font-size:16pt;color:#012F6B;letter-spacing:.5px}.rel-haut h2{margin:1mm 0 0;font-size:11pt;font-weight:400}" +
+    ".rel table{width:100%;border-collapse:collapse;margin:3mm 0}.rel th,.rel td{border:1px solid #A6A6A6;padding:1.2mm 1.6mm;text-align:left;vertical-align:top}" +
+    ".rel th{background:#D9D9D9}.rel tr:nth-child(even) td{background:#F2F2F2}.rel td.n{text-align:center;white-space:nowrap}.rel td,.rel th{line-height:1.25}.rel h3{margin:4mm 0 1mm;font-size:11.5pt;color:#012F6B}" +
+    ".rel-id{display:flex;justify-content:space-between;margin:3mm 0;gap:4mm}.rel-sig{display:flex;gap:4mm;margin-top:6mm}.rel-sig div{flex:1;text-align:center;border-top:1px solid #A6A6A6;padding-top:2mm;min-height:28mm}" +
+    ".rel-sig span{display:block;font-size:9pt;color:#555}.rel-bas{display:flex;gap:4mm;align-items:center;margin-top:4mm;border-top:1px solid #D9D9D9;padding-top:2mm;font-size:8.5pt;color:#555}" +
+    ".rel-bas svg{width:24mm;height:24mm;flex:none}.rel-outils{display:flex;gap:10px;justify-content:center;align-items:center;margin:8px 0 14px}" +
+    "@media print{.rel-outils{display:none}.rel{padding:0;margin:0;max-width:none}}";
+  function trimestreDe(t) { var d = new Date(t); return Math.floor(d.getMonth() / 3) + 1; }
+  async function vueReleveFC(annee) {
+    var fin = S.sessions.filter(function (x) { return x.statut !== "en_cours"; });
+    var annees = []; fin.forEach(function (x) { var a = new Date(x.fin || x.debut).getFullYear(); if (annees.indexOf(a) < 0) annees.push(a); });
+    var cour = new Date().getFullYear(); if (annees.indexOf(cour) < 0) annees.push(cour); annees.sort();
+    var an = Number(annee) || cour;
+    var de = fin.filter(function (x) { return new Date(x.fin || x.debut).getFullYear() === an; });
+    var chs = []; EVALS.forEach(function (e) { if (chs.indexOf(e.ch) < 0) chs.push(e.ch); });
+    var noteeDe = function (ch, tri) {
+      var m = null;
+      de.forEach(function (x) { if (x.ch === ch && x.score != null && (!tri || trimestreDe(x.fin || x.debut) === tri)) m = m == null ? x.score : Math.max(m, x.score); });
+      return m;
+    };
+    var lignes = chs.map(function (ch) {
+      var t = [1, 2, 3, 4].map(function (k) { return noteeDe(ch, k); });
+      var meil = noteeDe(ch, 0);
+      return { ch: ch, t: t, meil: meil, nb: de.filter(function (x) { return x.ch === ch; }).length, atteints: t.filter(function (v) { return v != null && v >= SEUIL_FC; }).length };
+    });
+    var commences = lignes.filter(function (l) { return l.meil != null; });
+    var moy = commences.length ? Math.round(commences.reduce(function (a, l) { return a + l.meil; }, 0) / commences.length) : null;
+    var rel = (FC.releve || {}), sigs = rel.signataires || ["Le formateur|"];
+    var resume = { cours: C.code, annee: an, matricule: U.matricule, nom: U.prenom + " " + U.nom, moyenne: moy, modules: lignes.map(function (l) { return [l.ch, l.t, l.meil]; }), tentatives: de.length };
+    var emp = (await K.sha256hex(JSON.stringify(resume))).slice(0, 16).toUpperCase();
+    var qrTxt = "NDAP SUKULU " + C.sigle + " · relevé " + an + " · " + U.matricule + " · moyenne " + (moy == null ? "-" : moy + " %") + " · " +
+      lignes.filter(function (l) { return l.meil != null && l.meil >= SEUIL_FC; }).length + "/" + chs.length + " modules à " + SEUIL_FC + " % · empreinte " + emp;
+    var qr = window.qrcode ? (function () { var q = window.qrcode(0, "M"); q.addData(qrTxt, "Byte"); q.make(); return q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); })() : "";
+    var dt = function (t) { return new Date(t).toLocaleDateString("fr-FR"); };
+    var h = '<style id="style-rel">' + STYLE_REL + "</style>" +
+      '<div class="rel-outils"><label>Année <select id="rel-an">' + annees.map(function (a) { return "<option" + (a === an ? " selected" : "") + ">" + a + "</option>"; }).join("") + "</select></label>" +
+      '<button class="btn" id="rel-pdf" type="button">Télécharger en PDF</button><a class="btn second" href="#/progression">Ma progression</a></div>' +
+      '<div class="rel"><div class="rel-haut">' + (C.logo_pied ? '<img src="img/' + esc(C.logo_pied) + '" alt="">' : "") +
+      "<div><p>" + esc((C.pied || "").split(" · ")[0]) + "</p><h1>RELEVÉ DE NOTES ANNUEL</h1><h2>" + esc(C.titre) + " · année " + an + "</h2></div>" +
+      '<img class="rel-my" src="img/logo-maletyon.png" alt=""></div>' +
+      '<div class="rel-id"><div><b>' + esc(U.prenom + " " + U.nom) + "</b><br>Identifiant " + esc(U.matricule) + "</div><div style=\"text-align:right\">Édité le " + dt(Date.now()) +
+      "<br>Seuil de validation d'un module : " + SEUIL_FC + " %</div></div>" +
+      "<h3>Résultats par module et par trimestre</h3><table><tr><th>Module</th><th>T1</th><th>T2</th><th>T3</th><th>T4</th><th>Meilleure note de l'année</th><th>Tentatives</th><th>Trimestres atteints</th></tr>" +
+      lignes.map(function (l) {
+        return "<tr><td>" + esc(nomModule(l.ch)) + "</td>" + l.t.map(function (v) { return '<td class="n">' + (v == null ? "–" : v + " %") + "</td>"; }).join("") +
+          '<td class="n"><b>' + (l.meil == null ? "–" : l.meil + " %") + '</b></td><td class="n">' + l.nb + '</td><td class="n">' + l.atteints + " / 4</td></tr>";
+      }).join("") + '<tr><td><b>Moyenne annuelle des modules suivis</b></td><td colspan="4"></td><td class="n"><b>' + (moy == null ? "–" : moy + " %") + '</b></td><td class="n">' + de.length + '</td><td></td></tr></table>' +
+      '<p style="font-size:9pt;margin:0">Pour chaque trimestre, la meilleure tentative est retenue. Un module est atteint pour un trimestre quand sa note atteint ' + SEUIL_FC + " %. Les labs ne sont pas encore notés en ligne.</p>";
+    [1, 2, 3, 4].forEach(function (k) {
+      var ts = de.filter(function (x) { return trimestreDe(x.fin || x.debut) === k; });
+      if (!ts.length) return;
+      h += "<h3>" + (k === 1 ? "1er" : k + "e") + " trimestre " + an + "</h3><table><tr><th>Jour</th><th>Évaluation</th><th>Tentative</th><th>État</th><th>Note</th></tr>" +
+        ts.map(function (x) {
+          var ev = evParId[x.eval] || { titre: x.eval };
+          return "<tr><td>" + dt(x.fin || x.debut) + "</td><td>" + esc(ev.titre) + '</td><td class="n">' + x.tentative + "</td><td>" + (x.statut === "remise" ? "achevée" : "abandonnée") +
+            '</td><td class="n">' + (x.score == null ? "–" : x.score + " %") + "</td></tr>";
+        }).join("") + "</table>";
+    });
+    if (!de.length) h += '<p style="margin:4mm 0">Aucune tentative enregistrée pour ' + an + ".</p>";
+    h += '<div class="rel-sig">' + sigs.map(function (x) { var p = String(x).split("|"); return "<div><b>" + esc(p[0]) + "</b><span>" + esc(p[1] || "") + "</span></div>"; }).join("") + "</div>" +
+      '<div class="rel-bas">' + qr + "<div>Relevé édité par la salle de classe NDAP SUKULU à partir des tentatives enregistrées sur l'appareil du titulaire. " +
+      "Le QR code reprend l'identifiant, l'année, la moyenne et une empreinte du relevé (" + emp + "). Il vaut avec les signatures apposées.</div></div></div>";
+    cadre("resultats", h);
+    document.body.classList.add("mode-rel");
+    $("rel-an").onchange = function () { location.hash = "#/resultats/" + this.value; };
+    $("rel-pdf").onclick = function () { window.print(); };
+  }
+
   // ------------------------------------------------------------ gabarit
   function cadre(actif, html) {
-    var liens = [["accueil", "Mes évaluations"]].concat(FC ? [["progression", "Ma progression"]] : []).concat(FC ? [] : [["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]])
+    var liens = [["accueil", "Mes évaluations"]].concat(FC ? [["progression", "Ma progression"]] : []).concat(FC ? [["resultats", "Mon relevé de notes"]] : [["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]])
       .concat(BADGES_ACTIFS ? [["badges", "Mes badges"]] : []).concat(attestationsVisibles() ? [["attestations", "Mes attestations"]] : []).concat(AIDE ? [["aide", "Mode d'emploi"]] : []).concat([["parametres", "Paramètres"]]);
     $("menu").innerHTML = liens.map(function (l) {
       return '<a href="#/' + l[0] + '"' + (l[0] === actif ? ' class="actif"' : "") + ">" + l[1] + "</a>";
     }).join("") + '<a href="#/deconnexion" title="' + esc(U.prenom + " " + U.nom + " · " + U.matricule) + '">Se déconnecter</a>';
     if (ATT) ATT.quitter();
+    document.body.classList.remove("mode-rel");
     main.innerHTML = (DEMO ? bandeauDemo() : "") + html;
     window.scrollTo(0, 0);
   }
@@ -851,7 +928,7 @@
       case "session": return vueSession(p[1]);
       case "progression": return vueProgression();
       case "remises": return vueRemises();
-      case "resultats": return vueResultats();
+      case "resultats": return FC ? vueReleveFC(p[1]) : vueResultats();
       case "badges": return vueBadges();
       case "attestations": return vueAttestations(p[1] === "imprimer" ? p[2] : null);
       case "aide": return vueAide();
