@@ -35,7 +35,7 @@
     ".att-bas p{margin:0;font-size:9.6pt;line-height:1.3;color:#5B6770;text-align:justify}.att-bas p.att-ens{margin-top:1.4mm;color:#012F6B;text-align:left;font-size:9.1pt}.att-ens span{white-space:nowrap}" +
     ".att-sig{flex:none;width:54mm;text-align:center;color:#012F6B;font-size:9.1pt;line-height:1.25}.att-sig span{display:block;font-size:8.8pt;color:#5B6770}" +
     ".att-sig img{display:block;height:20mm;max-width:54mm;margin:.6mm auto 0;object-fit:contain}.att-sig b{display:block}" +
-    ".att-sigs{display:flex;gap:4mm;flex:none}.att-sigs .att-sig{width:44mm}.att-sigs .att-vide{height:20mm}" +
+    ".att-sigs{display:flex;gap:3mm;flex:none}.att-sigs .att-sig{width:46mm}.att-sigs .att-sig img{height:15mm}.att-sigs .att-vide{height:15mm}.att-sigs .att-sig b{font-size:7.6pt;line-height:1.15}" +
     ".att-haut img.att-blanc{background:#fff;padding:1.2mm;border-radius:2mm;height:17mm}.att-haut img.att-large{height:10mm;padding:2mm}" +
     "@media print{body.mode-att{background:#fff}.att-outils{display:none}.att{margin:0}}";
   // a : attestation délivrée ; x : { titre, sigle, pied, seuil, enseignant, mention, lien, logo, signature }
