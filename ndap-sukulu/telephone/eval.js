@@ -28,6 +28,11 @@
   var B = window.NS_BADGES, AIDE = window.NS_AIDE;
   var BADGES_ACTIFS = !!B && CFG.badges !== false;
   var ATT = window.NS_ATTESTATION;
+  // Formation continue (cours.yaml « formation_continue ») : tentatives illimitées, score calculé sur l'appareil,
+  // chaque tentative historisée dans « Ma progression ». periode « trimestre » : la meilleure tentative du trimestre
+  // est retenue ; alerte_seuil : fenêtre qui annonce que le module a atteint le seuil pour la période.
+  var FC = CFG.formation_continue || null;
+  var SEUIL_FC = FC ? (FC.seuil || CFG.seuil || 70) : 70;
 
   // ------------------------------------------------------------ outils
   function esc(s) {
@@ -112,9 +117,136 @@
     return melanger(choisis, r).slice(0, ev.questions);
   }
 
+  // ------------------------------------------------------------ formation continue : notation sur l'appareil
+  function norm(x) {
+    return String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[’']/g, "'").replace(/[«»"]/g, "").replace(/\s+/g, " ").trim();
+  }
+  function estJuste(q, rep) {
+    if (rep == null || String(rep).trim() === "" || q.r == null) return false;
+    if (q.type === "qcm") return Number(rep) === q.r;
+    if (q.type === "vf") return rep === (q.r ? "vrai" : "faux");
+    var n = norm(rep);
+    return (Array.isArray(q.r) ? q.r : [q.r]).some(function (a) {
+      var b = norm(a);
+      return n === b || n.replace(/s$/, "") === b.replace(/s$/, "") || n.replace(/^(l'|le |la |les |un |une |des )/, "") === b;
+    });
+  }
+  async function hashControle(l, c, brut) {
+    var v = String(brut || "").trim();
+    if (!v || !c.h) return "";
+    if (c.type === "numerique") {
+      var x = parseFloat(v.replace(/\s/g, "").replace(",", "."));
+      if (isNaN(x)) return "";
+      v = (Math.round(x / c.pas) * c.pas).toFixed(c.decimales);
+    } else if (c.type === "liste") {
+      v = v.split(/[,;\n]+/).map(norm).filter(Boolean).sort().join(",");
+    } else {
+      v = norm(v).replace(/\s*([:\/.-])\s*/g, "$1");
+    }
+    return K.sha256hex(l.id + "|" + c.id + "|" + v);
+  }
+  async function noter(s) {
+    if (s.type !== "fiche" && !FC.labs) return null;   // labs : correction en ligne à venir
+    if (s.type === "fiche") {
+      var ok = s.questions.filter(function (qid) { return qParId[qid] && estJuste(qParId[qid], s.reponses[qid]); }).length;
+      return s.questions.length ? Math.round(100 * ok / s.questions.length) : 0;
+    }
+    var l = labParId[s.eval]; if (!l) return 0;
+    var tot = 0, gagne = 0;
+    for (var i = 0; i < l.controles.length; i++) {
+      var c = l.controles[i], p = c.points || 10; tot += p;
+      var h = await hashControle(l, c, s.reponses[c.id]);
+      if (h && (c.h || []).indexOf(h) >= 0) gagne += p;
+    }
+    return tot ? Math.round(100 * gagne / tot) : 0;
+  }
+  function periode(t) {
+    if (!FC || FC.periode !== "trimestre") return "tout";
+    var d = t ? new Date(t) : new Date();
+    return d.getFullYear() + "-T" + (Math.floor(d.getMonth() / 3) + 1);
+  }
+  function libPeriode(p) { return p === "tout" ? "depuis le début" : p.replace(/^(\d+)-T(\d)$/, function (m, a, t) { return (t === "1" ? "1er" : t + "e") + " trimestre " + a; }); }
+  function meilleur(evId, per) {
+    var m = null;
+    S.sessions.forEach(function (x) {
+      if (x.eval === evId && x.statut === "remise" && x.score != null && (per === "tout" || x.periode === per)) m = m == null ? x.score : Math.max(m, x.score);
+    });
+    return m;
+  }
+  function bonneReponse(q) {
+    if (q.type === "qcm") return q.options[q.r];
+    if (q.type === "vf") return q.r ? "Vrai" : "Faux";
+    return (Array.isArray(q.r) ? q.r : [q.r]).join(" ou ");
+  }
+  function nomModule(ch) { var c = chapParId[ch]; return c ? (c.court ? c.court + " · " : "") + c.titre : ch; }
+  // Un module = les évaluations actives d'un chapitre ; moyenne des meilleures notes de la période, toutes requises.
+  function moduleEtat(ch, per) {
+    var evs = EVALS.filter(function (e) { return e.ch === ch && (e.type === "fiche" || FC.labs); });
+    var notes = evs.map(function (e) { return meilleur(e.id, per); });
+    var faites = notes.filter(function (n) { return n != null; });
+    var moy = faites.length ? Math.round(faites.reduce(function (a, b) { return a + b; }, 0) / faites.length) : null;
+    return { evs: evs, notes: notes, moyenne: moy, complet: evs.length > 0 && faites.length === evs.length, valide: evs.length > 0 && faites.length === evs.length && moy >= SEUIL_FC };
+  }
+  function fenetre(titre, html) {
+    var f = document.createElement("div");
+    f.setAttribute("role", "dialog");
+    f.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px";
+    f.innerHTML = '<div class="carte" style="max-width:560px;width:100%;border-left:6px solid var(--ok);box-shadow:0 10px 40px rgba(0,0,0,.3)"><h2 style="margin-top:0">' + esc(titre) + "</h2>" + html +
+      '<div class="actions"><button class="btn" type="button">J\'ai compris</button></div></div>';
+    document.body.appendChild(f);
+    f.querySelector("button").onclick = function () { f.remove(); };
+  }
+  function courbe(points) {
+    var larg = 640, haut = 200, g = 34, n = points.length;
+    var x = function (i) { return g + (n === 1 ? (larg - 2 * g) / 2 : i * (larg - 2 * g) / (n - 1)); };
+    var y = function (v) { return haut - 24 - v * (haut - 40) / 100; };
+    var s = '<svg viewBox="0 0 ' + larg + " " + haut + '" width="100%" role="img" aria-label="Évolution des scores" style="font-size:11px">';
+    [0, 50, 100].forEach(function (v) { s += '<line x1="' + g + '" x2="' + (larg - 10) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="var(--bord)"/><text x="4" y="' + (y(v) + 4) + '" fill="currentColor">' + v + " %</text>"; });
+    s += '<line x1="' + g + '" x2="' + (larg - 10) + '" y1="' + y(SEUIL_FC) + '" y2="' + y(SEUIL_FC) + '" stroke="var(--ok)" stroke-dasharray="5 4"/>';
+    if (n > 1) s += '<polyline fill="none" stroke="var(--accent)" stroke-width="2" points="' + points.map(function (p, i) { return x(i) + "," + y(p); }).join(" ") + '"/>';
+    points.forEach(function (p, i) { s += '<circle r="3.5" fill="var(--accent)" cx="' + x(i) + '" cy="' + y(p) + '"><title>' + p + " %</title></circle>"; });
+    return s + "</svg>";
+  }
+  function jaugeFC(v) { return '<div class="jauge ' + (v == null ? "" : v >= SEUIL_FC ? "ok" : v >= 50 ? "moyen" : "faible") + '"><span style="width:' + (v || 0) + '%"></span></div>'; }
+  function vueProgression() {
+    if (!FC) return vueAccueil();
+    var per = periode(), fin = S.sessions.filter(function (x) { return x.statut !== "en_cours"; });
+    var notees = fin.filter(function (x) { return x.score != null; });
+    var chs = []; EVALS.forEach(function (e) { if (chs.indexOf(e.ch) < 0) chs.push(e.ch); });
+    var etats = chs.map(function (ch) { return { ch: ch, e: moduleEtat(ch, per) }; });
+    var valides = etats.filter(function (x) { return x.e.valide; }).length;
+    var moys = etats.filter(function (x) { return x.e.moyenne != null; });
+    var moyG = moys.length ? Math.round(moys.reduce(function (a, x) { return a + x.e.moyenne; }, 0) / moys.length) : null;
+    var tuile = function (v, l) { return '<div class="carte" style="flex:1 1 150px;margin:0;text-align:center"><div style="font-size:28px;font-weight:700">' + v + '</div><div class="petit doux">' + l + "</div></div>"; };
+    var h = "<h1>Ma progression</h1><p class=\"doux\">" + esc(U.prenom + " " + U.nom) + " · période retenue : " + esc(libPeriode(per)) + " · seuil " + SEUIL_FC + " %</p>" +
+      '<div style="display:flex;flex-wrap:wrap;gap:12px;margin:12px 0">' +
+      tuile(valides + " / " + chs.length, "modules atteints " + (per === "tout" ? "" : "ce trimestre")) + tuile(moyG == null ? "–" : moyG + " %", "moyenne des modules commencés") +
+      tuile(notees.length, "tentatives notées") + tuile(fin.length - notees.length, "tentatives non remises") + "</div>";
+    if (notees.length) h += '<h2>Évolution des scores</h2><div class="carte">' + courbe(notees.slice(-40).map(function (x) { return x.score; })) +
+      '<p class="petit doux">Vos ' + Math.min(40, notees.length) + " dernières tentatives notées. La ligne pointillée marque le seuil de " + SEUIL_FC + " %.</p></div>";
+    h += '<h2>Par module</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Module</th><th>Fiche</th>' + (FC.labs ? "<th>Lab</th>" : "") + '<th>Moyenne retenue</th><th>Tentatives</th><th>État</th></tr>' +
+      etats.map(function (x) {
+        var f = x.e.evs.filter(function (e) { return e.type === "fiche"; })[0], l = x.e.evs.filter(function (e) { return e.type === "lab"; })[0];
+        var nb = fin.filter(function (y) { return y.ch === x.ch; }).length;
+        var mf = f ? meilleur(f.id, per) : null, ml = l ? meilleur(l.id, per) : null;
+        var etat = x.e.valide ? '<span class="etiquette ok">atteint</span>' : nb ? '<span class="etiquette avert">en cours</span>' : '<span class="doux petit">non commencé</span>';
+        return "<tr><td>" + esc(nomModule(x.ch)) + "</td><td>" + (f ? (mf == null ? "–" : mf + " %") : "") + "</td>" + (FC.labs ? "<td>" + (l ? (ml == null ? "–" : ml + " %") : "") + "</td>" : "") + "<td" +
+           ' style="min-width:120px">' + jaugeFC(x.e.moyenne) + '<span class="petit">' + (x.e.moyenne == null ? "–" : x.e.moyenne + " %") + "</span></td><td>" + nb + "</td><td>" + etat + "</td></tr>";
+      }).join("") + '</table><p class="petit doux">Pour chaque évaluation, la meilleure tentative ' + (per === "tout" ? "" : "du trimestre ") + "est retenue. Un module est atteint quand " + (FC.labs ? "toutes ses évaluations sont faites et que leur moyenne atteint " : "sa fiche atteint ") + SEUIL_FC + " %.</p></div>";
+    h += '<h2>Historique de toutes les tentatives</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Date</th><th>Évaluation</th><th>Tentative</th><th>Durée</th><th>Score</th><th>État</th>' + (FC.periode === "trimestre" ? "<th>Trimestre</th>" : "") + "</tr>" +
+      (fin.length ? fin.slice().reverse().map(function (x) {
+        var ev = evParId[x.eval] || { titre: x.eval };
+        var min = x.fin ? Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.debut)) / 60000)) : null;
+        return "<tr><td>" + dateFr(x.fin || x.debut) + "</td><td>" + esc(ev.titre) + "</td><td>" + x.tentative + "</td><td>" + (min ? min + " min" : "–") + "</td><td>" +
+          (x.score == null ? "–" : "<strong>" + x.score + " %</strong>") + "</td><td>" + etiquetteStatut(x) + "</td>" + (FC.periode === "trimestre" ? "<td>" + esc(libPeriode(x.periode || periode(x.fin || x.debut))) + "</td>" : "") + "</tr>";
+      }).join("") : '<tr><td colspan="7" class="doux">Aucune tentative pour l\'instant.</td></tr>') + "</table></div>";
+    cadre("progression", h);
+  }
+
   // ------------------------------------------------------------ gabarit
   function cadre(actif, html) {
-    var liens = [["accueil", "Mes évaluations"], ["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]]
+    var liens = [["accueil", "Mes évaluations"]].concat(FC ? [["progression", "Ma progression"]] : []).concat(FC ? [] : [["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]])
       .concat(BADGES_ACTIFS ? [["badges", "Mes badges"]] : []).concat(attestationsVisibles() ? [["attestations", "Mes attestations"]] : []).concat(AIDE ? [["aide", "Mode d'emploi"]] : []).concat([["parametres", "Paramètres"]]);
     $("menu").innerHTML = liens.map(function (l) {
       return '<a href="#/' + l[0] + '"' + (l[0] === actif ? ' class="actif"' : "") + ">" + l[1] + "</a>";
@@ -133,7 +265,7 @@
       "par votre nom, votre établissement et votre matricule.</p>" +
       '<div class="actions"><a class="btn" href="' + esc(K.lienInscription(C)) + '">Demander mon inscription</a></div></div>';
   }
-  function epuise(e, ss) { return !DEMO && ss.length >= e.tentatives; }
+  function epuise(e, ss) { return !DEMO && !FC && ss.length >= e.tentatives; }
   function etiquetteStatut(s) {
     if (s.statut === "remise") return '<span class="etiquette ok">remise' + (s.motif === "temps" ? " (temps écoulé)" : "") + "</span>";
     if (s.statut === "abandonnee") return '<span class="etiquette ko">abandonnée, non remise</span>';
@@ -158,8 +290,11 @@
     var attAAccepter = attestationsVisibles() ? modulesResultats().filter(function (m) { return m.attestation && !(S.attestations || {})["M" + m.num]; }).length : 0;
     if (attAAccepter) h += '<p class="message avert" id="att-a-accepter">' + attAAccepter + " attestation" + (attAAccepter > 1 ? "s" : "") + ' de module à accepter. <a href="#/attestations">Mes attestations</a>.</p>';
     var aExporter = S.sessions.filter(function (s) { return s.statut !== "en_cours" && !s.exporte; }).length;
-    if (aExporter && !DEMO) h += '<p class="message avert">' + aExporter + ' session(s) terminée(s) pas encore exportée(s). <a href="#/remises">Exporter mon fichier de synthèse</a>.</p>';
-    h += DEMO ? '<p class="petit doux">Chaque évaluation est minutée ; le compte de démonstration a des tentatives illimitées. ' +
+    if (aExporter && !DEMO && !FC) h += '<p class="message avert">' + aExporter + ' session(s) terminée(s) pas encore exportée(s). <a href="#/remises">Exporter mon fichier de synthèse</a>.</p>';
+    h += FC ? '<p class="petit doux">Chaque évaluation est minutée. Les tentatives sont illimitées : chacune est enregistrée dans « Ma progression », avec son score. ' +
+      (FC.periode === "trimestre" ? "Pour chaque trimestre, votre meilleure tentative est retenue. " : "Votre meilleure tentative est retenue. ") +
+      "La correction s'affiche dès la fin de chaque fiche et votre tableau de bord se met à jour aussitôt. Rien n'est à remettre. " +
+      "Un module est atteint quand la moyenne de ses fiches atteint " + SEUIL_FC + " %. La correction en ligne des labs viendra plus tard.</p>" : DEMO ? '<p class="petit doux">Chaque évaluation est minutée ; le compte de démonstration a des tentatives illimitées. ' +
       "La note ne s'affiche pas : les corrigés restent chez l'enseignant, qui ne corrige que les étudiants inscrits.</p>" :
       '<p class="petit doux">Chaque évaluation est minutée et compte un nombre limité de tentatives. ' +
       "Votre note ne s'affiche pas ici : votre enseignant corrige les fichiers de synthèse. Dès que sa correction arrive, vos notes apparaissent dans « Mon relevé de notes », avec vos badges et vos attestations.</p>";
@@ -173,11 +308,14 @@
             epuise(e, ss) ? '<span class="doux petit">tentatives épuisées</span>' :
             ec ? '<span class="doux petit">une autre session est en cours</span>' :
             '<a class="btn petit" href="#/commencer/' + esc(e.id) + '">Commencer</a>';
-          return "<tr><td>" + esc(e.titre) + "</td><td>" + e.duree + " min</td><td>" + ss.length + (DEMO ? "" : " / " + e.tentatives) + "</td><td>" +
-            (der ? etiquetteStatut(der) : '<span class="doux">non commencée</span>') + '</td><td style="white-space:nowrap">' + bouton + "</td></tr>";
+          return "<tr><td>" + esc(e.titre) + "</td><td>" + e.duree + " min</td><td>" + ss.length + (DEMO || FC ? "" : " / " + e.tentatives) + "</td><td>" +
+            (der ? etiquetteStatut(der) + (FC && meilleur(e.id, periode()) != null ? ' <span class="petit">meilleur ' + meilleur(e.id, periode()) + " %</span>" : "") : '<span class="doux">non commencée</span>') + '</td><td style="white-space:nowrap">' + bouton + "</td></tr>";
         }).join("") + "</tbody></table></div>";
     });
-    if (C.pdf) { var lib = C.libelle_pdf || "le livre du cours";
+    if (C.documents && C.documents.length) {   // cours.yaml « documents » : un bouton par document, chacun une seule fois
+      h += '<h2>Le cours</h2><div class="carte"><div class="actions" style="margin-top:0">' + C.documents.map(function (d, i) {
+        return '<a class="btn' + (i ? " second" : "") + '" href="' + esc(d.chemin) + '" download>Télécharger ' + esc(d.libelle) + ' (PDF)</a>'; }).join("") + '</div></div>';
+    } else if (C.pdf) { var lib = C.libelle_pdf || "le livre du cours";
       h += '<h2>Le cours</h2><div class="carte"><div class="actions" style="margin-top:0"><a class="btn" href="' + esc(C.pdf) + '" target="_blank">Ouvrir ' + esc(lib) + ' (PDF)</a>' +
         '<a class="btn second" href="' + esc(C.pdf) + '" download>Télécharger ' + esc(lib) + ' (PDF)</a></div></div>'; }
     cadre("accueil", h);
@@ -193,9 +331,9 @@
     var ss = sessionsDe(evId);
     if (epuise(ev, ss)) { alert("Vous avez utilisé vos " + ev.tentatives + " tentatives pour cette évaluation."); return (location.hash = "#/accueil"); }
     var n = ss.length + 1;
-    if (!confirm(ev.titre + "\n\nTentative " + n + (DEMO ? "" : " sur " + ev.tentatives) + ", durée " + ev.duree + " minutes.\n\n" +
+    if (!confirm(ev.titre + "\n\nTentative " + n + (DEMO || FC ? "" : " sur " + ev.tentatives) + ", durée " + ev.duree + " minutes.\n\n" +
       "La minuterie démarre maintenant et ne s'arrête pas, même si vous quittez l'application. " +
-      "Cette tentative sera décomptée même si vous quittez sans enregistrer.\n\nCommencer ?")) return (location.hash = "#/accueil");
+      (FC ? "Les tentatives sont illimitées et chacune est enregistrée dans Ma progression." : "Cette tentative sera décomptée même si vous quittez sans enregistrer.") + "\n\nCommencer ?")) return (location.hash = "#/accueil");
     var debut = new Date();
     var s = { sid: K.b64(crypto.getRandomValues(new Uint8Array(9))).replace(/[+/=]/g, ""), eval: ev.id, type: ev.type, ch: ev.ch,
               tentative: n, duree: ev.duree, debut: debut.toISOString(), echeance: new Date(debut.getTime() + ev.duree * 60000).toISOString(),
@@ -315,11 +453,21 @@
       else if (String(el.value).trim() !== "") s.reponses[el.name] = el.value;
       else delete s.reponses[el.name];
     });
+    var avant = FC ? moduleEtat(s.ch, periode()).valide : false;
     s.statut = statut; s.motif = motif; s.fin = maintenant();
+    if (FC && statut === "remise") { s.score = await noter(s); s.periode = periode(s.fin); }
     journal(s, statut === "remise" ? (motif === "temps" ? "remise automatique : temps écoulé" : "remise par l'étudiant") : statut);
     ACTIVE = null;
     await sauver();
     if (motif === "temps") alert("Temps écoulé : votre copie a été enregistrée et remise automatiquement.");
+    if (FC && statut === "remise" && FC.alerte_seuil && s.score != null) {
+      var me = moduleEtat(s.ch, periode());
+      if (me.valide && !avant) fenetre("Note minimale atteinte",
+        "<p>Félicitations. Avec " + s.score + " % à cette tentative, la moyenne retenue du module <strong>" + esc(nomModule(s.ch)) + "</strong> atteint <strong>" + me.moyenne + " %</strong>" +
+        (FC.periode === "trimestre" ? " pour le trimestre en cours (" + esc(libPeriode(periode())) + ")" : "") + ".</p><p>Vous avez atteint la note minimale de " + SEUIL_FC +
+        " %. Vous pouvez vous arrêter là pour ce module" + (FC.periode === "trimestre" ? " et pour ce trimestre" : "") + " si vous le souhaitez.</p>" +
+        "<p>Vous pouvez aussi continuer à vous entraîner : chaque tentative reste enregistrée et votre meilleure note est retenue.</p>");
+    }
     // même adresse que la session : hashchange ne se déclenche pas, on affiche la copie directement
     if (location.hash === "#/session/" + s.sid) vueCopie(s); else location.hash = "#/session/" + s.sid;
   }
@@ -330,10 +478,24 @@
     var h = '<p class="doux">' + esc(ev.titre) + " · tentative " + s.tentative + "</p><h1>Ma copie</h1>";
     h += '<div class="carte"><p>' + etiquetteStatut(s) + " Commencée le " + dateFr(s.debut) + (s.fin ? ", close le " + dateFr(s.fin) : "") + ". " +
       nbReponses(s) + " / " + nbAttendues(s) + " réponses.</p>" +
-      (s.statut === "remise" ? "<p>Copie verrouillée, en attente de correction par l'enseignant. Exportez votre fichier de synthèse et remettez-le à votre enseignant.</p>" :
+      (s.statut === "remise" && FC && s.score != null ? "<p>Score de cette tentative : <strong>" + s.score + " %</strong>. Elle est enregistrée dans <a href=\"#/progression\">Ma progression</a>. La correction figure ci-dessous.</p>" :
+       s.statut === "remise" && FC ? "<p>Vos réponses sont enregistrées dans <a href=\"#/progression\">Ma progression</a>. La correction en ligne des labs viendra plus tard.</p>" :
+       FC ? "<p>Le délai est échu sans que la tentative soit terminée. Elle figure dans votre historique sans score.</p>" :
+       s.statut === "remise" ? "<p>Copie verrouillée, en attente de correction par l'enseignant. Exportez votre fichier de synthèse et remettez-le à votre enseignant.</p>" :
         "<p>Le délai est échu sans que la copie soit remise : elle n'est pas transmise pour correction, mais figure dans votre fichier de synthèse comme tentative abandonnée.</p>") +
-      '<div class="actions"><a class="btn" href="#/remises">Exporter mon fichier de synthèse</a><a class="btn second" href="#/accueil">Retour</a></div></div>';
-    if (s.statut === "remise") {
+      (FC ? '<div class="actions"><a class="btn" href="#/progression">Ma progression</a><a class="btn second" href="#/accueil">Retour</a></div></div>' :
+      '<div class="actions"><a class="btn" href="#/remises">Exporter mon fichier de synthèse</a><a class="btn second" href="#/accueil">Retour</a></div></div>');
+    if (s.statut === "remise" && FC && s.type === "fiche") {
+      h += "<h2>Correction</h2>";
+      for (var j = 0; j < s.questions.length; j++) {
+        var qq = qParId[s.questions[j]], rr = s.reponses[s.questions[j]];
+        if (!qq) continue;
+        var juste = estJuste(qq, rr);
+        h += blocQuestion(s.questions[j], j, rr, true, qq.type === "qcm" ? await ordreOptions(s, qq.id, qq.options.length) : null)
+          .replace(/<\/div>$/, '<p style="margin:8px 0 0"><span class="etiquette ' + (juste ? "ok" : "ko") + '">' + (juste ? "juste" : "à revoir") + "</span> " +
+            (juste ? "" : "Réponse attendue : <strong>" + esc(bonneReponse(qq)) + "</strong>. ") + (qq.expl ? esc(qq.expl) : "") + "</p></div>");
+      }
+    } else if (s.statut === "remise") {
       h += "<h2>Mes réponses</h2>";
       if (s.type === "fiche") {
         for (var i = 0; i < s.questions.length; i++) {
@@ -345,7 +507,7 @@
         if (l) h += l.controles.map(function (k, i) { return blocControle(l, k, i, s.reponses[k.id], true); }).join("");
       }
     }
-    cadre("remises", h);
+    cadre(FC ? "progression" : "remises", h);
   }
 
   // ------------------------------------------------------------ remises et fichier de synthèse
@@ -687,6 +849,7 @@
     switch (p[0]) {
       case "commencer": return commencer(p[1]);
       case "session": return vueSession(p[1]);
+      case "progression": return vueProgression();
       case "remises": return vueRemises();
       case "resultats": return vueResultats();
       case "badges": return vueBadges();

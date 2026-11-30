@@ -19,6 +19,8 @@
     document.getElementById("bandeau").textContent = C.bandeau;
     document.getElementById("sous").textContent = C.sigle + " · " + C.titre;
     document.getElementById("pied").textContent = C.pied;
+  // logo de l'organisme à l'extrême droite du pied de page, MaletYon à gauche (cours.yaml « logo_pied »), facultatif
+  (function () { var sp = document.getElementById("pied"); if (C.logo_pied && sp && !document.getElementById("logo-pied")) { var ft = sp.parentNode, im = document.createElement("img"); im.id = "logo-pied"; im.src = "img/" + C.logo_pied; im.alt = ""; im.style.margin = "0 0 0 8px"; ft.style.display = "flex"; ft.style.alignItems = "center"; ft.style.justifyContent = "space-between"; ft.appendChild(im); } })();
     document.title = "NDAP SUKULU · " + C.sigle;
     document.getElementById("menu").innerHTML = "";
     try { var t = localStorage.getItem("ndap-sukulu:theme"); if (t) document.documentElement.setAttribute("data-theme", t); } catch (e) {}
@@ -72,7 +74,7 @@
       location.hash = "#/accueil"; location.reload();
     };
     var s = document.createElement("script");
-    s.src = C.mode === "evaluation" ? "eval.js?v=202611210652" : "app.js?v=202611210652";   // évaluation sans corrigé, ou révision
+    s.src = C.mode === "evaluation" ? "eval.js?v=202611300549" : "app.js?v=202611300549";   // évaluation sans corrigé, ou révision
     document.body.appendChild(s);
   }
 
