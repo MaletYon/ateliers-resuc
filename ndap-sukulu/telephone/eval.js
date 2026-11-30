@@ -279,7 +279,7 @@
     });
     var commences = lignes.filter(function (l) { return l.meil != null; });
     var moy = commences.length ? Math.round(commences.reduce(function (a, l) { return a + l.meil; }, 0) / commences.length) : null;
-    var rel = (FC.releve || {}), sigs = rel.signataires || ["Le formateur|"];
+    var sigs = (FC.attestation && FC.attestation.signataires) || [{ qualite: "Le formateur" }];
     var resume = { cours: C.code, annee: an, matricule: U.matricule, nom: U.prenom + " " + U.nom, moyenne: moy, modules: lignes.map(function (l) { return [l.ch, l.t, l.meil]; }), tentatives: de.length };
     var emp = (await K.sha256hex(JSON.stringify(resume))).slice(0, 16).toUpperCase();
     var qrTxt = "NDAP SUKULU " + C.sigle + " · relevé " + an + " · " + U.matricule + " · moyenne " + (moy == null ? "-" : moy + " %") + " · " +
@@ -311,7 +311,7 @@
         }).join("") + "</table>";
     });
     if (!de.length) h += '<p style="margin:4mm 0">Aucune tentative enregistrée pour ' + an + ".</p>";
-    h += '<div class="rel-sig">' + sigs.map(function (x) { var p = String(x).split("|"); return "<div><b>" + esc(p[0]) + "</b><span>" + esc(p[1] || "") + "</span></div>"; }).join("") + "</div>" +
+    h += '<div class="rel-sig">' + sigs.map(function (g) { return "<div><b>" + esc(g.qualite) + "</b>" + (g.image ? '<img src="' + esc(g.image) + '" alt="" style="height:18mm;display:block;margin:1mm auto">' : '<div style="height:18mm"></div>') + "<span>" + esc(g.nom || "") + "</span></div>"; }).join("") + "</div>" +
       '<div class="rel-bas">' + qr + "<div>Relevé édité par la salle de classe NDAP SUKULU à partir des tentatives enregistrées sur l'appareil du titulaire. " +
       "Le QR code reprend l'identifiant, l'année, la moyenne et une empreinte du relevé (" + emp + "). Il vaut avec les signatures apposées.</div></div></div>";
     cadre("resultats", h);
@@ -363,8 +363,8 @@
         "</strong> (échéance à " + heure(ec.echeance) + "). Passé ce délai, la session sera close sans être remise.</p>" +
         '<div class="actions"><a class="btn" href="#/session/' + esc(ec.sid) + '">Reprendre</a></div></div>';
     }
-    if (BADGES_ACTIFS && !DEMO) h += B.barre({ code: C.code, liste: listeBadges(), acceptes: S.badges || {} });
-    var attAAccepter = attestationsVisibles() ? modulesResultats().filter(function (m) { return m.attestation && !(S.attestations || {})["M" + m.num]; }).length : 0;
+    if (BADGES_ACTIFS && (!DEMO || FC)) h += B.barre({ code: C.code, liste: listeBadges(), acceptes: S.badges || {} });
+    var attAAccepter = attestationsVisibles() ? modulesResultats().filter(function (m) { return m.attestation && !(S.attestations || {})["M" + m.num + (FC ? "-" + periode() : "")]; }).length : 0;
     if (attAAccepter) h += '<p class="message avert" id="att-a-accepter">' + attAAccepter + " attestation" + (attAAccepter > 1 ? "s" : "") + ' de module à accepter. <a href="#/attestations">Mes attestations</a>.</p>';
     var aExporter = S.sessions.filter(function (s) { return s.statut !== "en_cours" && !s.exporte; }).length;
     if (aExporter && !DEMO && !FC) h += '<p class="message avert">' + aExporter + ' session(s) terminée(s) pas encore exportée(s). <a href="#/remises">Exporter mon fichier de synthèse</a>.</p>';
@@ -385,6 +385,7 @@
             epuise(e, ss) ? '<span class="doux petit">tentatives épuisées</span>' :
             ec ? '<span class="doux petit">une autre session est en cours</span>' :
             '<a class="btn petit" href="#/commencer/' + esc(e.id) + '">Commencer</a>';
+          if (C.revision && C.revision[e.ch] && e.type === "fiche") bouton = '<a class="btn petit second" href="' + esc(C.revision[e.ch]) + '" target="_blank">Réviser</a> ' + bouton;
           return "<tr><td>" + esc(e.titre) + "</td><td>" + e.duree + " min</td><td>" + ss.length + (DEMO || FC ? "" : " / " + e.tentatives) + "</td><td>" +
             (der ? etiquetteStatut(der) + (FC && meilleur(e.id, periode()) != null ? ' <span class="petit">meilleur ' + meilleur(e.id, periode()) + " %</span>" : "") : '<span class="doux">non commencée</span>') + '</td><td style="white-space:nowrap">' + bouton + "</td></tr>";
         }).join("") + "</tbody></table></div>";
@@ -737,6 +738,11 @@
     return m == null ? null : m * 5;   // note sur 20 -> pourcentage
   }
   function listeBadges() {
+    if (FC) {   // formation continue : meilleure note de chaque fiche depuis le tableau de bord
+      var pc = {};
+      EVALS.forEach(function (e) { if (e.ch && chapParId[e.ch] && (e.type === "fiche" || FC.labs)) (pc[e.ch] = pc[e.ch] || []).push({ titre: e.titre, meilleur: meilleur(e.id, "tout") }); });
+      return B.calculer(D.chapitres.map(function (c) { return { id: c.id, court: c.court, titre: c.titre, evals: pc[c.id] || [] }; }));
+    }
     var R = S.resultats && S.resultats.contenu, parEval = {}, source = EVALS, parCh = {};
     if (R) {
       R.evaluations.forEach(function (e) { parEval[e.id] = e; });
@@ -755,7 +761,7 @@
     S.badges = S.badges || {};
     var o = { code: C.code, liste: listeBadges(), acceptes: S.badges, titulaire: U.nom + " " + U.prenom,
       signes: (S.resultats && S.resultats.contenu.badges) || {}, qr: ATT ? function (lien) { return ATT.qr(lien, "#012F6B"); } : null,
-      attente: DEMO ? "Le compte de démonstration ne reçoit aucun résultat : il ne peut pas gagner de badge." :
+      attente: FC ? "" : DEMO ? "Le compte de démonstration ne reçoit aucun résultat : il ne peut pas gagner de badge." :
         !S.resultats ? "Vos badges se calculent à partir des résultats publiés par votre enseignant. Aucun résultat n'est encore arrivé." : "" };
     cadre("badges", B.page(o));
     B.brancher(o, async function (c, a) { S.badges[c.id] = a; await sauver(); vueBadges(); });
@@ -764,8 +770,30 @@
   // ------------------------------------------------------------ attestations de module
   // Délivrées et signées par l'enseignant à la publication des résultats. L'étudiant les reçoit avec
   // ses résultats, les accepte, puis les affiche et les imprime. Rien n'est calculé ni signé ici.
-  function modulesResultats() { var R = S.resultats && S.resultats.contenu; return (R && R.modules) || []; }
+  function modulesResultats() { if (FC) return modulesFC(periode()); var R = S.resultats && S.resultats.contenu; return (R && R.modules) || []; }
+  // Formation continue : attestation calculée sur l'appareil, module atteint pour la période (cours.yaml formation_continue.attestation).
+  function modulesFC(per) {
+    var A = FC.attestation || {}, chs = [];
+    EVALS.forEach(function (e) { if (chs.indexOf(e.ch) < 0) chs.push(e.ch); });
+    return chs.map(function (ch, i) {
+      var me = moduleEtat(ch, per), c = chapParId[ch] || { titre: ch }, num = c.num || (i + 1);
+      var m = { num: num, titre: c.titre, total: me.evs.length, remis: me.notes.filter(function (n) { return n != null; }).length, complet: me.complet, pct: me.moyenne };
+      if (me.valide) {
+        var date = null;
+        S.sessions.forEach(function (x) { if (x.ch === ch && x.score != null && x.periode === per && x.score >= SEUIL_FC && (!date || x.fin < date)) date = x.fin; });
+        var numero = C.sigle + "/M" + num + "/" + per.replace("-", "") + "/" + String(U.matricule).toUpperCase();
+        var txt = "NDAP SUKULU " + C.sigle + " · attestation " + numero + " · " + (U.prenom + " " + U.nom).trim() + " · module " + num + " « " + c.titre + " » · " + me.moyenne + " % · " + libPeriode(per);
+        m.attestation = { module: num, titre: c.titre, nom: U.nom, prenom: U.prenom, note: me.moyenne, fiches: 1, labs: 0, date: (date || maintenant()).slice(0, 10), numero: numero,
+          annee: libPeriode(per), periode: libPeriode(per).replace(/ trimestre /, " trim. "), chapitres: [c.titre],
+          contexte: { titre: C.titre, sigle: C.sigle, pied: C.pied, seuil: SEUIL_FC, lien: txt, titre_document: A.titre_document, sous_titre: c.titre,
+            bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, qualite: "Le formateur",
+            texte_bas: "Elle est calculée par la salle de classe à partir des tentatives enregistrées, la meilleure du trimestre étant retenue. Elle vaut avec les signatures apposées. Le code ci-contre reprend son contenu." } };
+      }
+      return m;
+    });
+  }
   function attestationsVisibles() {
+    if (FC) return !!(ATT && FC.attestation && S);
     if (!ATT || DEMO || !S) return false;
     var R = S.resultats && S.resultats.contenu;
     return R ? !!R.modules : C.code !== "OPJ-APJ";
@@ -775,12 +803,12 @@
     S.attestations = S.attestations || {};
     var mods = modulesResultats(), R = S.resultats && S.resultats.contenu, seuil = (R && R.seuil_attestation) || 70;
     if (imprimer) {
-      var m = mods.filter(function (x) { return "M" + x.num === imprimer && x.attestation && S.attestations[imprimer]; })[0];
+      var m = mods.filter(function (x) { return "M" + x.num + (FC ? "-" + periode() : "") === imprimer && x.attestation && S.attestations[imprimer]; })[0];
       if (!m) return (location.hash = "#/attestations");
       var x = m.attestation.contexte;
       cadre("attestations", '<div class="att-outils"><a class="btn second" href="#/attestations">Retour</a><button class="btn" id="att-imprimer" type="button">Imprimer ou enregistrer en PDF</button>' +
         "<span>A4 paysage, marges « aucune », arrière-plans activés</span></div>" +
-        ATT.html(m.attestation, Object.assign({}, x, { logo: "img/logo-maletyon.png", signature: R.signature_enseignant || null })));
+        ATT.html(m.attestation, Object.assign({}, x, { logo: "img/logo-maletyon.png" }, FC ? { signataires: (FC.attestation || {}).signataires || [] } : { signature: R.signature_enseignant || null })));
       ATT.entrer();
       $("att-imprimer").onclick = function () { window.print(); };
       return;
@@ -788,17 +816,20 @@
     var acceptees = mods.filter(function (m) { return m.attestation && S.attestations["M" + m.num]; }).length;
     var PARC = R && R.type_attestation === "parcours";
     var h = (PARC ? "<h1>Mon certificat de parcours</h1>" : "<h1>Mes attestations</h1>") + '<p class="doux">' + esc(U.nom + " " + U.prenom) + " · " + acceptees + " attestation" + (acceptees > 1 ? "s" : "") + " sur " + mods.length + " modules</p>";
-    if (!R) h += '<p class="message avert">Vos attestations arrivent avec les résultats publiés par votre enseignant. Aucun résultat n\'est encore arrivé.</p>';
+    if (FC) h += '<div class="carte"><p style="margin:0">Une attestation de module est acquise dès que la meilleure note du module ' + (FC.periode === "trimestre" ? "pour le trimestre en cours (" + esc(libPeriode(periode())) + ") " : "") +
+      "atteint <strong>" + SEUIL_FC + " %</strong>. Elle est calculée à partir de votre tableau de bord, porte un QR code et les signatures " +
+      "du formateur, du Président et du Secrétaire général de la Fédération. Chaque trimestre ouvre une nouvelle attestation.</p></div>";
+    else if (!R) h += '<p class="message avert">Vos attestations arrivent avec les résultats publiés par votre enseignant. Aucun résultat n\'est encore arrivé.</p>';
     h += PARC ? '<div class="carte"><p style="margin:0">Votre parcours regroupe les chapitres de votre atelier. Toute la formation reste ouverte, mais seuls ces chapitres comptent. Le certificat est acquis quand chacun d\'eux est validé et que la moyenne atteint <strong>' + seuil + ' %</strong>, en retenant votre meilleur essai. Il est signé par votre formateur et se vérifie par son QR code.</p></div>' : "";
-    if (!PARC) h += '<div class="carte"><p style="margin:0">Un module est une partie du livre. L\'attestation est acquise quand toutes les évaluations du module sont remises, fiches et labs, ' +
+    if (!PARC && !FC) h += '<div class="carte"><p style="margin:0">Un module est une partie du livre. L\'attestation est acquise quand toutes les évaluations du module sont remises, fiches et labs, ' +
       "avec une moyenne d'au moins <strong>" + seuil + " %</strong>, en retenant votre meilleur essai. Elle est signée par votre enseignant et se vérifie par son QR code.</p></div>";
     h += mods.map(function (m) {
-      var a = m.attestation, cle = "M" + m.num, acc = a && S.attestations[cle];
+      var a = m.attestation, cle = "M" + m.num + (FC ? "-" + periode() : ""), acc = a && S.attestations[cle];
       var etat = acc ? "accepte" : a ? "obtenu" : "verrou";
       var c = '<div class="carte att-module" data-module="' + cle + '" data-etat="' + etat + '"><h3 style="margin-top:0">' + (PARC ? "" : "Module " + m.num + " · ") + esc(m.titre) + "</h3>";
       if (acc) c += '<p><span class="etiquette ok">attestation acceptée</span> N° <strong>' + esc(a.numero) + "</strong> · note du module " + a.note + " % · délivrée le " + esc(ATT.dateLongue(a.date)) + "</p>" +
         '<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div class="att-qr-mini" data-lien="' + esc(a.contexte.lien) + '" style="width:96px">' + ATT.qr(a.contexte.lien) + "</div>" +
-        '<div class="actions" style="margin:0"><a class="btn petit" href="#/attestations/imprimer/' + cle + '">Afficher et imprimer</a><a class="btn petit second" href="' + esc(a.contexte.lien) + '" target="_blank" rel="noopener">Vérifier en ligne</a></div></div>';
+        '<div class="actions" style="margin:0"><a class="btn petit" href="#/attestations/imprimer/' + cle + '">Afficher et imprimer</a>' + (FC ? "" : '<a class="btn petit second" href="' + esc(a.contexte.lien) + '" target="_blank" rel="noopener">Vérifier en ligne</a>') + "</div></div>";
       else if (a) c += '<p><span class="etiquette avert">obtenue, à accepter</span> note du module ' + a.note + " %</p>" +
         '<div class="actions"><button class="btn petit" data-att-accepter="' + cle + '">Accepter cette attestation</button></div>';
       else c += '<p class="doux" style="margin-bottom:0">' + (!m.total ? "Ce module n'a pas d'évaluation." : m.complet ? "Moyenne de " + m.pct + " %, sous le seuil de " + seuil + " %." :
@@ -808,7 +839,7 @@
     cadre("attestations", h);
     Array.prototype.forEach.call(document.querySelectorAll("[data-att-accepter]"), function (bt) {
       bt.onclick = async function () {
-        var cle = bt.getAttribute("data-att-accepter"), m = mods.filter(function (x) { return "M" + x.num === cle; })[0];
+        var cle = bt.getAttribute("data-att-accepter"), m = mods.filter(function (x) { return "M" + x.num + (FC ? "-" + periode() : "") === cle; })[0];
         if (!m || !m.attestation) return;
         if (!confirm("Accepter l'attestation du module " + m.num + " ?\n\nElle est établie au nom de : " + (m.attestation.nom + " " + (m.attestation.prenom || "")).trim() + ".")) return;
         S.attestations[cle] = { date: new Date().toISOString(), numero: m.attestation.numero };
@@ -820,7 +851,9 @@
   // ------------------------------------------------------------ mode d'emploi
   function vueAide() {
     if (!AIDE) return vueAccueil();
-    var sections = AIDE.apprenant("evaluation", C.sigle).filter(function (s) { return BADGES_ACTIFS || s.id !== "badges"; });
+    var sections = AIDE.apprenant("evaluation", C.sigle, FC).filter(function (s) {
+      return (BADGES_ACTIFS || s.id !== "badges") && (!FC || s.id !== "attestations" || attestationsVisibles()) && (!FC || s.id !== "reviser" || !!C.revision);
+    });
     cadre("aide", AIDE.page("Mode d'emploi", "Tout ce qu'il faut savoir pour utiliser NDAP SUKULU, sans quitter l'application.", [{ cle: "apprenant", titre: "Apprenant", sections: sections }]));
     AIDE.brancher();
   }
