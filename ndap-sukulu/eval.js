@@ -781,13 +781,14 @@
       if (me.valide) {
         var date = null;
         S.sessions.forEach(function (x) { if (x.ch === ch && x.score != null && x.periode === per && x.score >= SEUIL_FC && (!date || x.fin < date)) date = x.fin; });
-        var numero = C.sigle + "/M" + num + "/" + per.replace("-", "") + "/" + String(U.matricule).toUpperCase();
-        var txt = "NDAP SUKULU " + C.sigle + " · attestation " + numero + " · " + (U.prenom + " " + U.nom).trim() + " · module " + num + " « " + c.titre + " » · " + me.moyenne + " % · " + libPeriode(per);
+        var tri = per !== "tout", an = (date || maintenant()).slice(0, 4);
+        var numero = C.sigle + "/M" + num + "/" + (tri ? per.replace("-", "") : an) + "/" + String(U.matricule).toUpperCase();
+        var txt = "NDAP SUKULU " + C.sigle + " · attestation " + numero + " · " + (U.prenom + " " + U.nom).trim() + " · module " + num + " « " + c.titre + " » · " + me.moyenne + " %" + (tri ? " · " + libPeriode(per) : "");
         m.attestation = { module: num, titre: c.titre, nom: U.nom, prenom: U.prenom, note: me.moyenne, fiches: 1, labs: 0, date: (date || maintenant()).slice(0, 10), numero: numero,
-          annee: libPeriode(per), periode: libPeriode(per).replace(/ trimestre /, " trim. "), chapitres: [c.titre],
+          annee: tri ? libPeriode(per) : an, periode: tri ? libPeriode(per).replace(/ trimestre /, " trim. ") : null, continue_: true, chapitres: [c.titre],
           contexte: { titre: C.titre, sigle: C.sigle, pied: C.pied, seuil: SEUIL_FC, lien: txt, titre_document: A.titre_document, sous_titre: c.titre,
             bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, qualite: "Le formateur",
-            texte_bas: "Elle est calculée par la salle de classe à partir des tentatives enregistrées, la meilleure du trimestre étant retenue. Elle vaut avec les signatures apposées. Le code ci-contre reprend son contenu." } };
+            texte_bas: "Elle est calculée par la salle de classe à partir des tentatives enregistrées, la meilleure " + (tri ? "du trimestre " : "") + "étant retenue. Elle vaut avec les signatures apposées. Le code ci-contre reprend son contenu." } };
       }
       return m;
     });
@@ -817,8 +818,8 @@
     var PARC = R && R.type_attestation === "parcours";
     var h = (PARC ? "<h1>Mon certificat de parcours</h1>" : "<h1>Mes attestations</h1>") + '<p class="doux">' + esc(U.nom + " " + U.prenom) + " · " + acceptees + " attestation" + (acceptees > 1 ? "s" : "") + " sur " + mods.length + " modules</p>";
     if (FC) h += '<div class="carte"><p style="margin:0">Une attestation de module est acquise dès que la meilleure note du module ' + (FC.periode === "trimestre" ? "pour le trimestre en cours (" + esc(libPeriode(periode())) + ") " : "") +
-      "atteint <strong>" + SEUIL_FC + " %</strong>. Elle est calculée à partir de votre tableau de bord, porte un QR code et les signatures " +
-      "du formateur, du Président et du Secrétaire général de la Fédération. Chaque trimestre ouvre une nouvelle attestation.</p></div>";
+      "atteint <strong>" + SEUIL_FC + " %</strong>. Elle est calculée à partir de votre tableau de bord et porte un QR code et les signatures prévues : " +
+      esc(((FC.attestation || {}).signataires || []).map(function (g) { return g.qualite.charAt(0).toLowerCase() + g.qualite.slice(1); }).join(", ")) + "." + (FC.periode === "trimestre" ? " Chaque trimestre ouvre une nouvelle attestation." : "") + "</p></div>";
     else if (!R) h += '<p class="message avert">Vos attestations arrivent avec les résultats publiés par votre enseignant. Aucun résultat n\'est encore arrivé.</p>';
     h += PARC ? '<div class="carte"><p style="margin:0">Votre parcours regroupe les chapitres de votre atelier. Toute la formation reste ouverte, mais seuls ces chapitres comptent. Le certificat est acquis quand chacun d\'eux est validé et que la moyenne atteint <strong>' + seuil + ' %</strong>, en retenant votre meilleur essai. Il est signé par votre formateur et se vérifie par son QR code.</p></div>' : "";
     if (!PARC && !FC) h += '<div class="carte"><p style="margin:0">Un module est une partie du livre. L\'attestation est acquise quand toutes les évaluations du module sont remises, fiches et labs, ' +

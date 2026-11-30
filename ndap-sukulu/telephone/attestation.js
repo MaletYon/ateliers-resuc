@@ -49,13 +49,13 @@
         (x.logo_droite ? '<img class="att-blanc att-large" src="' + esc(x.logo_droite) + '" alt="">' : "")
       : '<img src="' + esc(x.logo || "maletyon_logo.jpeg") + '" alt="MaletYon"><div><p>Les cours ouverts en audit, sécurité et investigation numérique</p><h2>' +
         esc(x.titre) + '</h2></div><img src="img/logo-ndap-sukulu.png" alt="NDAP SUKULU">';
-    var tuiles = [[a.note + " %", doc && !a.periode ? "Note du parcours" : "Note du module"], a.periode ? [a.periode, "Période"] : [a.fiches + " / " + a.fiches, "Fiches de chapitre remises"]];
+    var tuiles = [[a.note + " %", doc && !a.periode && !a.continue_ ? "Note du parcours" : "Note du module"], a.periode ? [a.periode, "Période"] : [a.fiches + " / " + a.fiches, "Fiches de chapitre remises"]];
     if (a.labs) tuiles.push([a.labs + " / " + a.labs, "Laboratoires réalisés"]);
     tuiles.push([x.seuil + " %", "Seuil de réussite"]);
     return '<article class="att"><header class="att-haut">' + haut + '</header><div class="att-filet"></div>' +
       '<div class="att-centre"><h1>' + esc(doc || "ATTESTATION DE RÉUSSITE") + '</h1><p class="att-sous">' + (doc ? esc(x.sous_titre || a.titre) : "Module " + a.module + " · " + esc(a.titre)) +
       '</p><p class="att-texte">' + (doc ? esc(qual) + " atteste que" : "MaletYon atteste que") + '</p><p class="att-nom">' +
-      esc((a.nom + " " + (a.prenom || "")).trim()) + '</p><p class="att-texte">' + (a.periode ?
+      esc((a.nom + " " + (a.prenom || "")).trim()) + '</p><p class="att-texte">' + (a.periode || a.continue_ ?
         "a atteint, le <b>" + esc(dateLongue(a.date)) + "</b>, la note minimale du module " + a.module + " de la formation <b>" + esc(x.titre) + " (" + esc(x.sigle) + ")</b>.</p>" :
         "a validé, le <b>" + esc(dateLongue(a.date)) + "</b>, " + (doc ? "son parcours <b>" + esc(a.titre) + "</b>" : "le module " + a.module) + " du cours <b>" + esc(x.titre) + " (" + esc(x.sigle) + ")</b>.</p>") +
       '<div class="att-chiffres">' + tuiles.map(function (t) { return "<div><b>" + t[0] + "</b><span>" + t[1] + "</span></div>"; }).join("") + "</div>" +
