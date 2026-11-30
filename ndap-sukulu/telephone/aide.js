@@ -268,14 +268,14 @@
         html: tab(["Menu", "Ce que vous y trouvez"], [
           ["Mes évaluations", "Une fiche de questions par " + unite + ", avec les boutons <strong>Réviser</strong> et <strong>Commencer</strong>" + (fc.ressources ? ", puis les labs" : ", puis les labs et les documents à télécharger")],
           ["Ma progression", "Votre tableau de bord : modules atteints, courbe des scores, tableau par module et historique de toutes vos tentatives"],
-          ["Mon relevé de notes", "Le relevé annuel, trimestre par trimestre, à télécharger en PDF"],
+          ].concat(fc.releve === false ? [] : [["Mon relevé de notes", "Le relevé annuel, trimestre par trimestre, à télécharger en PDF"]])
+          .concat(fc.labs_formateur ? [["Mes labs à remettre", "L'export de vos labs pour le formateur et l'import de sa correction"]] : []).concat([
           ["Mes badges", "Les badges de module obtenus, à accepter"],
-          ["Mes attestations", "Les attestations de module du trimestre, à accepter, afficher et imprimer"],
-          ].concat(fc.ressources ? [["Ressources du cours", (fc.livre || "le guide du participant").replace(/^l/, "L") + " et les présentations du cours en PDF, à lire en ligne ou à télécharger"]] : []).concat([
+          ["Mes attestations", "Les attestations de module" + (tri ? " du trimestre" : "") + ", à accepter, afficher et imprimer"]]).concat(fc.ressources ? [["Ressources du cours", (fc.livre || "le guide du participant").replace(/^l/, "L") + " et les présentations du cours en PDF, à lire en ligne ou à télécharger"]] : []).concat([
           ["Mode d'emploi", "Cette page"],
           ["Paramètres", "Votre compte, l'affichage clair ou sombre"],
           ["Se déconnecter", "Ferme votre session sur cet appareil"]])) +
-          "<p>Rien n'est à remettre : vos résultats s'affichent dès la fin de chaque fiche.</p>" },
+          (fc.labs_formateur ? "<p>Vos fiches sont notées dès leur fin. Seuls les labs se remettent au formateur.</p>" : "<p>Rien n'est à remettre : vos résultats s'affichent dès la fin de chaque fiche.</p>") },
       { id: "reviser", titre: "Réviser un " + unite,
         html: fc.reviser === "livre" ?
           "<p>Devant chaque fiche, le bouton <strong>Réviser</strong> ouvre " + (fc.livre || "le guide du participant") + " dans un nouvel onglet, directement à la première page du chapitre. Relisez le chapitre avant de commencer la fiche : les questions en sont tirées.</p>" :
@@ -307,7 +307,18 @@
           ol(["Dans <strong>Mes évaluations</strong>, rubrique Labs, cliquez sur <strong>Commencer</strong>.",
               "Téléchargez les pièces, travaillez sur une copie et remplissez le modèle de rapport.",
               "Reportez vos indicateurs dans <strong>Vos constats</strong>, puis cliquez sur <strong>Enregistrer et terminer</strong>."]) +
-          note("Pour l'instant", "Les labs ne sont pas encore notés en ligne. Ils entrent dans votre historique sans note et ne comptent ni pour les modules ni pour les attestations.") },
+          (fc.labs_formateur ? note("Note du formateur", "Le lab est corrigé par votre formateur, sur son poste. Remettez-le depuis « Mes labs à remettre ». Sa note, sur 20, ne compte pas encore pour atteindre un module ni pour les attestations.") :
+            note("Pour l'instant", "Les labs ne sont pas encore notés en ligne. Ils entrent dans votre historique sans note et ne comptent ni pour les modules ni pour les attestations.")) },
+      { id: "remettre-lab", titre: "Remettre un lab et recevoir sa note",
+        html: ol(["Ouvrez <strong>Mes labs à remettre</strong>. Vos labs terminés y figurent, avec la colonne « Exportée ».",
+                  "Cliquez sur <strong>Exporter mes labs</strong>. Un fichier <code>.json</code> se télécharge. Il est chiffré pour votre formateur.",
+                  "Transmettez ce fichier à votre formateur, par courriel ou sur clé USB.",
+                  "Le formateur corrige vos labs sur son poste et vous renvoie un fichier de correction <code>.json</code>.",
+                  "Revenez dans <strong>Mes labs à remettre</strong> et cliquez sur <strong>Choisir le fichier de correction</strong>.",
+                  "Vos notes de labs s'affichent dans la même page et dans <strong>Ma progression</strong>, colonne « Lab »."]) +
+          ul(["Exportez autant de fois que nécessaire : le fichier contient toujours tous vos labs terminés.",
+              "Seule votre part de la correction est lisible avec votre compte.",
+              "Un fichier de correction modifié ou non signé par le formateur est refusé."]) },
       { id: "progression", titre: "Suivre votre progression",
         html: "<p>Le menu <strong>Ma progression</strong> est votre tableau de bord. Il se met à jour après chaque fiche.</p>" +
           tab(["Rubrique", "Ce qu'elle montre"], [
@@ -347,7 +358,7 @@
   // sigle : sigle du cours, pour nommer le dossier conseillé à la racine du disque ; fc : réglages de formation continue
   function apprenant(mode, sigle, fc) {
     var ev = mode === "evaluation", nom = String(sigle || "COURS").replace(/[^A-Za-z0-9_-]/g, "");
-    return (fc ? formationContinue(fc) : ev ? EVALUATION : REVISION).map(function (s) {
+    return (fc ? formationContinue(fc).filter(function (x) { return (fc.releve !== false || x.id !== "resultats") && (fc.labs_formateur || x.id !== "remettre-lab"); }) : ev ? EVALUATION : REVISION).map(function (s) {
       return { id: s.id, titre: s.titre, html: s.html.replace(/\{SIGLE\}/g, nom)
         .replace(/\{EXPORTS\}/g, fc ? "votre contexte de session" : ev ? "vos fichiers de synthèse, votre contexte de session" : "votre progression")
         .replace(/\{RECUS\}/g, ev ? "le fichier <code>resultats.js</code>" : "les fichiers du cours") };

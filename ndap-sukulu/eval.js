@@ -33,6 +33,22 @@
   // est retenue ; alerte_seuil : fenêtre qui annonce que le module a atteint le seuil pour la période.
   var FC = CFG.formation_continue || null;
   var SEUIL_FC = FC ? (FC.seuil || CFG.seuil || 70) : 70;
+  // formation_continue.releve: false (RESUC, OPJ-APJ) : pas de relevé annuel, seulement « Ma progression » détaillée.
+  var RELEVE_FC = !!FC && FC.releve !== false;
+  // Labs des formations continues : remis au formateur (fichier de synthèse), corrigés sur son poste,
+  // note rendue par le fichier de correction signé qu'importe l'apprenant (ou resultats.js publié).
+  function labsFC() { return !!FC && EVALS.some(function (e) { return e.type === "lab"; }); }
+  function evalFormateur(evId) {
+    var R = S && S.resultats && S.resultats.contenu;
+    return R && R.evaluations ? R.evaluations.filter(function (x) { return x.id === evId; })[0] || null : null;
+  }
+  function noteFormateur(evId, n) {   // note sur 20 : retenue (n absent) ou d'une tentative
+    var e = evalFormateur(evId); if (!e) return null;
+    if (n == null) return e.note == null ? null : e.note;
+    var t = (e.tentatives || []).filter(function (x) { return x.n === n; })[0];
+    return t && t.note != null ? t.note : null;
+  }
+  function sur20(n) { return String(Number(n).toFixed(2)).replace(".", ",") + " / 20"; }
 
   // ------------------------------------------------------------ outils
   function esc(s) {
@@ -208,6 +224,12 @@
     points.forEach(function (p, i) { s += '<circle r="3.5" fill="var(--accent)" cx="' + x(i) + '" cy="' + y(p) + '"><title>' + p + " %</title></circle>"; });
     return s + "</svg>";
   }
+  function celluleLab(id) {
+    var n = noteFormateur(id), ss = S.sessions.filter(function (x) { return x.eval === id && x.statut === "remise"; });
+    if (n != null) return "<strong>" + sur20(n) + "</strong>";
+    if (!ss.length) return "–";
+    return ss.some(function (x) { return x.exporte; }) ? '<span class="doux petit">remis, en attente de correction</span>' : '<a class="petit" href="#/remises">à exporter</a>';
+  }
   function jaugeFC(v) { return '<div class="jauge ' + (v == null ? "" : v >= SEUIL_FC ? "ok" : v >= 50 ? "moyen" : "faible") + '"><span style="width:' + (v || 0) + '%"></span></div>'; }
   function vueProgression() {
     if (!FC) return vueAccueil();
@@ -222,24 +244,25 @@
     var h = "<h1>Ma progression</h1><p class=\"doux\">" + esc(U.prenom + " " + U.nom) + " · période retenue : " + esc(libPeriode(per)) + " · seuil " + SEUIL_FC + " %</p>" +
       '<div style="display:flex;flex-wrap:wrap;gap:12px;margin:12px 0">' +
       tuile(valides + " / " + chs.length, "modules atteints " + (per === "tout" ? "" : "ce trimestre")) + tuile(moyG == null ? "–" : moyG + " %", "moyenne des modules commencés") +
-      tuile(notees.length, "tentatives notées") + tuile(fin.length - notees.length, "tentatives non remises") + "</div>";
+      tuile(notees.length, "tentatives notées") + tuile(fin.length - notees.length, labsFC() ? "tentatives sans score (abandons et labs)" : "tentatives non remises") + "</div>";
     if (notees.length) h += '<h2>Évolution des scores</h2><div class="carte">' + courbe(notees.slice(-40).map(function (x) { return x.score; })) +
       '<p class="petit doux">Vos ' + Math.min(40, notees.length) + " dernières tentatives notées. La ligne pointillée marque le seuil de " + SEUIL_FC + " %.</p></div>";
-    h += '<h2>Par module</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Module</th><th>Fiche</th>' + (FC.labs ? "<th>Lab</th>" : "") + '<th>Moyenne retenue</th><th>Tentatives</th><th>État</th></tr>' +
+    h += '<h2>Par module</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Module</th><th>Fiche</th>' + (FC.labs ? "<th>Lab</th>" : labsFC() ? "<th>Lab (note du formateur)</th>" : "") + '<th>Moyenne retenue</th><th>Tentatives</th><th>État</th></tr>' +
       etats.map(function (x) {
-        var f = x.e.evs.filter(function (e) { return e.type === "fiche"; })[0], l = x.e.evs.filter(function (e) { return e.type === "lab"; })[0];
+        var f = x.e.evs.filter(function (e) { return e.type === "fiche"; })[0], l = EVALS.filter(function (e) { return e.type === "lab" && e.ch === x.ch; })[0];
         var nb = fin.filter(function (y) { return y.ch === x.ch; }).length;
         var mf = f ? meilleur(f.id, per) : null, ml = l ? meilleur(l.id, per) : null;
         var etat = x.e.valide ? '<span class="etiquette ok">atteint</span>' : nb ? '<span class="etiquette avert">en cours</span>' : '<span class="doux petit">non commencé</span>';
-        return "<tr><td>" + esc(nomModule(x.ch)) + "</td><td>" + (f ? (mf == null ? "–" : mf + " %") : "") + "</td>" + (FC.labs ? "<td>" + (l ? (ml == null ? "–" : ml + " %") : "") + "</td>" : "") + "<td" +
+        return "<tr><td>" + esc(nomModule(x.ch)) + "</td><td>" + (f ? (mf == null ? "–" : mf + " %") : "") + "</td>" + (FC.labs ? "<td>" + (l ? (ml == null ? "–" : ml + " %") : "") + "</td>" : labsFC() ? "<td>" + (l ? celluleLab(l.id) : "") + "</td>" : "") + "<td" +
            ' style="min-width:120px">' + jaugeFC(x.e.moyenne) + '<span class="petit">' + (x.e.moyenne == null ? "–" : x.e.moyenne + " %") + "</span></td><td>" + nb + "</td><td>" + etat + "</td></tr>";
-      }).join("") + '</table><p class="petit doux">Pour chaque évaluation, la meilleure tentative ' + (per === "tout" ? "" : "du trimestre ") + "est retenue. Un module est atteint quand " + (FC.labs ? "toutes ses évaluations sont faites et que leur moyenne atteint " : "sa fiche atteint ") + SEUIL_FC + " %.</p></div>";
+      }).join("") + '</table><p class="petit doux">Pour chaque évaluation, la meilleure tentative ' + (per === "tout" ? "" : "du trimestre ") + "est retenue. Un module est atteint quand " + (FC.labs ? "toutes ses évaluations sont faites et que leur moyenne atteint " : "sa fiche atteint ") + SEUIL_FC + " %." +
+      (labsFC() && !FC.labs ? " Les labs sont notés sur 20 par le formateur et ne comptent pas encore pour atteindre le module." : "") + "</p></div>";
     h += '<h2>Historique de toutes les tentatives</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Date</th><th>Évaluation</th><th>Tentative</th><th>Durée</th><th>Score</th><th>État</th>' + (FC.periode === "trimestre" ? "<th>Trimestre</th>" : "") + "</tr>" +
       (fin.length ? fin.slice().reverse().map(function (x) {
         var ev = evParId[x.eval] || { titre: x.eval };
         var min = x.fin ? Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.debut)) / 60000)) : null;
         return "<tr><td>" + dateFr(x.fin || x.debut) + "</td><td>" + esc(ev.titre) + "</td><td>" + x.tentative + "</td><td>" + (min ? min + " min" : "–") + "</td><td>" +
-          (x.score == null ? "–" : "<strong>" + x.score + " %</strong>") + "</td><td>" + etiquetteStatut(x) + "</td>" + (FC.periode === "trimestre" ? "<td>" + esc(libPeriode(x.periode || periode(x.fin || x.debut))) + "</td>" : "") + "</tr>";
+          (x.score != null ? "<strong>" + x.score + " %</strong>" : x.type === "lab" && noteFormateur(x.eval, x.tentative) != null ? "<strong>" + sur20(noteFormateur(x.eval, x.tentative)) + "</strong> <span class=\"petit doux\">formateur</span>" : "–") + "</td><td>" + etiquetteStatut(x) + "</td>" + (FC.periode === "trimestre" ? "<td>" + esc(libPeriode(x.periode || periode(x.fin || x.debut))) + "</td>" : "") + "</tr>";
       }).join("") : '<tr><td colspan="7" class="doux">Aucune tentative pour l\'instant.</td></tr>') + "</table></div>";
     cadre("progression", h);
   }
@@ -299,7 +322,7 @@
         return "<tr><td>" + esc(nomModule(l.ch)) + "</td>" + l.t.map(function (v) { return '<td class="n">' + (v == null ? "–" : v + " %") + "</td>"; }).join("") +
           '<td class="n"><b>' + (l.meil == null ? "–" : l.meil + " %") + '</b></td><td class="n">' + l.nb + '</td><td class="n">' + l.atteints + " / 4</td></tr>";
       }).join("") + '<tr><td><b>Moyenne annuelle des modules suivis</b></td><td colspan="4"></td><td class="n"><b>' + (moy == null ? "–" : moy + " %") + '</b></td><td class="n">' + de.length + '</td><td></td></tr></table>' +
-      '<p style="font-size:9pt;margin:0">Pour chaque trimestre, la meilleure tentative est retenue. Un module est atteint pour un trimestre quand sa note atteint ' + SEUIL_FC + " %. Les labs ne sont pas encore notés en ligne.</p>";
+      '<p style="font-size:9pt;margin:0">Pour chaque trimestre, la meilleure tentative est retenue. Un module est atteint pour un trimestre quand sa note atteint ' + SEUIL_FC + " %. Les labs sont notés sur 20 par le formateur et ne comptent pas encore pour atteindre un module.</p>";
     [1, 2, 3, 4].forEach(function (k) {
       var ts = de.filter(function (x) { return trimestreDe(x.fin || x.debut) === k; });
       if (!ts.length) return;
@@ -307,7 +330,7 @@
         ts.map(function (x) {
           var ev = evParId[x.eval] || { titre: x.eval };
           return "<tr><td>" + dt(x.fin || x.debut) + "</td><td>" + esc(ev.titre) + '</td><td class="n">' + x.tentative + "</td><td>" + (x.statut === "remise" ? "achevée" : "abandonnée") +
-            '</td><td class="n">' + (x.score == null ? "–" : x.score + " %") + "</td></tr>";
+            '</td><td class="n">' + (x.score != null ? x.score + " %" : x.type === "lab" && noteFormateur(x.eval, x.tentative) != null ? sur20(noteFormateur(x.eval, x.tentative)) : "–") + "</td></tr>";
         }).join("") + "</table>";
     });
     if (!de.length) h += '<p style="margin:4mm 0">Aucune tentative enregistrée pour ' + an + ".</p>";
@@ -322,7 +345,7 @@
 
   // ------------------------------------------------------------ gabarit
   function cadre(actif, html) {
-    var liens = [["accueil", "Mes évaluations"]].concat(FC ? [["progression", "Ma progression"]] : []).concat(FC ? [["resultats", "Mon relevé de notes"]] : [["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]])
+    var liens = [["accueil", "Mes évaluations"]].concat(FC ? [["progression", "Ma progression"]] : []).concat(FC ? (RELEVE_FC ? [["resultats", "Mon relevé de notes"]] : []).concat(labsFC() ? [["remises", "Mes labs à remettre"]] : []) : [["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]])
       .concat(BADGES_ACTIFS ? [["badges", "Mes badges"]] : []).concat(attestationsVisibles() ? [["attestations", "Mes attestations"]] : []).concat(C.ressources && C.ressources.length ? [["ressources", "Ressources du cours"]] : []).concat(AIDE ? [["aide", "Mode d'emploi"]] : []).concat([["parametres", "Paramètres"]]);
     $("menu").innerHTML = liens.map(function (l) {
       return '<a href="#/' + l[0] + '"' + (l[0] === actif ? ' class="actif"' : "") + ">" + l[1] + "</a>";
@@ -366,12 +389,13 @@
     if (BADGES_ACTIFS && (!DEMO || FC)) h += B.barre({ code: C.code, liste: listeBadges(), acceptes: S.badges || {} });
     var attAAccepter = attestationsVisibles() ? modulesResultats().filter(function (m) { return m.attestation && !(S.attestations || {})["M" + m.num + (FC ? "-" + periode() : "")]; }).length : 0;
     if (attAAccepter) h += '<p class="message avert" id="att-a-accepter">' + attAAccepter + " attestation" + (attAAccepter > 1 ? "s" : "") + ' de module à accepter. <a href="#/attestations">Mes attestations</a>.</p>';
-    var aExporter = S.sessions.filter(function (s) { return s.statut !== "en_cours" && !s.exporte; }).length;
+    var aExporter = S.sessions.filter(function (s) { return s.statut !== "en_cours" && !s.exporte && (!FC || s.type === "lab"); }).length;
+    if (aExporter && !DEMO && FC) h += '<p class="message avert">' + aExporter + ' lab(s) terminé(s) pas encore exporté(s). <a href="#/remises">Exporter le fichier à remettre au formateur</a>.</p>';
     if (aExporter && !DEMO && !FC) h += '<p class="message avert">' + aExporter + ' session(s) terminée(s) pas encore exportée(s). <a href="#/remises">Exporter mon fichier de synthèse</a>.</p>';
     h += FC ? '<p class="petit doux">Chaque évaluation est minutée. Les tentatives sont illimitées : chacune est enregistrée dans « Ma progression », avec son score. ' +
       (FC.periode === "trimestre" ? "Pour chaque trimestre, votre meilleure tentative est retenue. " : "Votre meilleure tentative est retenue. ") +
       "La correction s'affiche dès la fin de chaque fiche et votre tableau de bord se met à jour aussitôt. Rien n'est à remettre. " +
-      "Un module est atteint quand la moyenne de ses fiches atteint " + SEUIL_FC + " %. La correction en ligne des labs viendra plus tard.</p>" : DEMO ? '<p class="petit doux">Chaque évaluation est minutée ; le compte de démonstration a des tentatives illimitées. ' +
+      "Un module est atteint quand la moyenne de ses fiches atteint " + SEUIL_FC + " %." + (labsFC() ? " Les labs se remettent au formateur depuis « Mes labs à remettre » : sa note s'affiche dans « Ma progression » dès que vous importez sa correction." : "") + "</p>" : DEMO ? '<p class="petit doux">Chaque évaluation est minutée ; le compte de démonstration a des tentatives illimitées. ' +
       "La note ne s'affiche pas : les corrigés restent chez l'enseignant, qui ne corrige que les étudiants inscrits.</p>" :
       '<p class="petit doux">Chaque évaluation est minutée et compte un nombre limité de tentatives. ' +
       "Votre note ne s'affiche pas ici : votre enseignant corrige les fichiers de synthèse. Dès que sa correction arrive, vos notes apparaissent dans « Mon relevé de notes », avec vos badges et vos attestations.</p>";
@@ -559,11 +583,13 @@
     h += '<div class="carte"><p>' + etiquetteStatut(s) + " Commencée le " + dateFr(s.debut) + (s.fin ? ", close le " + dateFr(s.fin) : "") + ". " +
       nbReponses(s) + " / " + nbAttendues(s) + " réponses.</p>" +
       (s.statut === "remise" && FC && s.score != null ? "<p>Score de cette tentative : <strong>" + s.score + " %</strong>. Elle est enregistrée dans <a href=\"#/progression\">Ma progression</a>. La correction figure ci-dessous.</p>" :
-       s.statut === "remise" && FC ? "<p>Vos réponses sont enregistrées dans <a href=\"#/progression\">Ma progression</a>. La correction en ligne des labs viendra plus tard.</p>" :
+       s.statut === "remise" && FC ? "<p>Votre lab est enregistré. Exportez-le depuis <a href=\"#/remises\">Mes labs à remettre</a> et transmettez le fichier à votre formateur. " +
+         (noteFormateur(s.eval, s.tentative) != null ? "Note du formateur pour cette tentative : <strong>" + sur20(noteFormateur(s.eval, s.tentative)) + "</strong>.</p>" : "Sa note s'affichera dans Ma progression dès que vous aurez importé sa correction.</p>") :
        FC ? "<p>Le délai est échu sans que la tentative soit terminée. Elle figure dans votre historique sans score.</p>" :
        s.statut === "remise" ? "<p>Copie verrouillée, en attente de correction par l'enseignant. Exportez votre fichier de synthèse et remettez-le à votre enseignant.</p>" :
         "<p>Le délai est échu sans que la copie soit remise : elle n'est pas transmise pour correction, mais figure dans votre fichier de synthèse comme tentative abandonnée.</p>") +
-      (FC ? '<div class="actions"><a class="btn" href="#/progression">Ma progression</a><a class="btn second" href="#/accueil">Retour</a></div></div>' :
+      (FC && s.type === "lab" && s.statut === "remise" ? '<div class="actions"><a class="btn" href="#/remises">Exporter pour le formateur</a><a class="btn second" href="#/progression">Ma progression</a></div></div>' :
+       FC ? '<div class="actions"><a class="btn" href="#/progression">Ma progression</a><a class="btn second" href="#/accueil">Retour</a></div></div>' :
       '<div class="actions"><a class="btn" href="#/remises">Exporter mon fichier de synthèse</a><a class="btn second" href="#/accueil">Retour</a></div></div>');
     if (s.statut === "remise" && FC && s.type === "fiche") {
       h += "<h2>Correction</h2>";
@@ -591,30 +617,46 @@
   }
 
   // ------------------------------------------------------------ remises et fichier de synthèse
-  function vueRemises() {
+  function vueRemises(info) {
     if (verifierEcheances()) sauver();
-    var fin = S.sessions.filter(function (s) { return s.statut !== "en_cours"; });
-    var h = "<h1>Mes remises</h1>";
-    if (DEMO) h += carteInscription(); else h += '<div class="carte"><h3 style="margin-top:0">Fichier de synthèse</h3><p>Il regroupe toutes vos sessions terminées (remises et abandonnées). ' +
-      "Il est chiffré pour votre enseignant et scellé avec votre clé : personne d'autre ne peut le lire, et toute modification le rend invalide. " +
-      "Remettez-le à votre enseignant (courriel, clé USB…). Vous pouvez l'exporter autant de fois que nécessaire : il est toujours complet.</p>" +
-      '<div class="actions"><button class="btn" id="exporter"' + (fin.length ? "" : " disabled") + ">Exporter mon fichier de synthèse (" + fin.length + " session(s))</button></div>" +
+    var fin = S.sessions.filter(function (s) { return s.statut !== "en_cours" && (!FC || s.type === "lab"); });
+    var h = FC ? "<h1>Mes labs à remettre</h1>" + (info ? '<p class="message ' + info[1] + '">' + esc(info[0]) + "</p>" : "") +
+      '<p class="doux">Les fiches de questions se corrigent sur votre appareil. Les labs sont corrigés par votre formateur : exportez le fichier, transmettez-le-lui, puis importez la correction qu\'il vous renvoie.</p>' : "<h1>Mes remises</h1>";
+    if (FC && DEMO) h += '<p class="message avert">Le compte de démonstration ne peut pas remettre de lab : il ne contient pas la clé du formateur.</p>';
+    if (DEMO) h += FC ? "" : carteInscription(); else h += '<div class="carte"><h3 style="margin-top:0">' + (FC ? "1. Exporter mes labs" : "Fichier de synthèse") + "</h3><p>" + (FC ? "Il regroupe tous vos labs terminés (remis et abandonnés). " : "Il regroupe toutes vos sessions terminées (remises et abandonnées). ") +
+      "Il est chiffré pour votre " + (FC ? "formateur" : "enseignant") + " et scellé avec votre clé : personne d'autre ne peut le lire, et toute modification le rend invalide. " +
+      "Remettez-le à votre " + (FC ? "formateur" : "enseignant") + " (courriel, clé USB…). Vous pouvez l'exporter autant de fois que nécessaire : il est toujours complet.</p>" +
+      '<div class="actions"><button class="btn" id="exporter"' + (fin.length ? "" : " disabled") + ">" + (FC ? "Exporter mes labs (" + fin.length + " tentative(s))" : "Exporter mon fichier de synthèse (" + fin.length + " session(s))") + "</button></div>" +
       '<p id="msg-exp"></p>' + (S.exports.length ? '<p class="petit doux">Dernier export : ' + dateFr(S.exports[S.exports.length - 1].t) + ".</p>" : "") + "</div>";
     if (fin.length) {
-      h += '<div style="overflow-x:auto"><table class="tab"><thead><tr><th>Évaluation</th><th>Tentative</th><th>État</th><th>Close le</th><th>Réponses</th><th>Exportée</th><th></th></tr></thead><tbody>' +
+      h += '<div style="overflow-x:auto"><table class="tab"><thead><tr><th>Évaluation</th><th>Tentative</th><th>État</th><th>Close le</th><th>Réponses</th><th>Exportée</th>' + (FC ? "<th>Note du formateur</th>" : "") + '<th></th></tr></thead><tbody>' +
         fin.map(function (s) {
-          var ev = evParId[s.eval] || { titre: s.eval };
+          var ev = evParId[s.eval] || { titre: s.eval }, nf = FC ? noteFormateur(s.eval, s.tentative) : null;
           return "<tr><td>" + esc(ev.titre) + "</td><td>" + s.tentative + "</td><td>" + etiquetteStatut(s) + "</td><td>" + (s.fin ? dateFr(s.fin) : "") +
             "</td><td>" + nbReponses(s) + " / " + nbAttendues(s) + "</td><td>" + (s.exporte ? "oui" : '<span class="etiquette avert">non</span>') +
+            (FC ? "</td><td>" + (nf != null ? "<strong>" + sur20(nf) + "</strong>" : s.statut === "remise" ? '<span class="doux petit">en attente</span>' : "–") : "") +
             '</td><td><a class="btn petit second" href="#/session/' + esc(s.sid) + '">Voir</a></td></tr>';
         }).join("") + "</tbody></table></div>";
-    } else h += '<p class="doux">Aucune session terminée pour l\'instant.</p>';
+    } else h += '<p class="doux">' + (FC ? "Aucun lab terminé pour l\'instant." : "Aucune session terminée pour l\'instant.") + '</p>';
+    if (FC && !DEMO) h += '<div class="carte"><h3 style="margin-top:0">2. Importer la correction du formateur</h3><p class="petit doux">Fichier de correction (<code>.json</code> ou <code>resultats.js</code>) renvoyé par votre formateur. ' +
+      "Seule votre part est lisible avec votre compte. Un fichier modifié ou non signé par le formateur est refusé.</p>" +
+      (S.resultats ? '<p class="petit">Correction en place : publiée le ' + dateFr(S.resultats.genere) + ".</p>" : "") +
+      '<label class="btn second">Choisir le fichier de correction<input type="file" id="imp-cor" accept=".js,.json" hidden></label></div>';
     cadre("remises", h);
+    if ($("imp-cor")) $("imp-cor").onchange = async function (ev) {
+      var f = ev.target.files[0]; if (!f) return;
+      try {
+        var t = await f.text(), deb = t.indexOf("{"), fin2 = t.lastIndexOf("}");
+        var r = await lireResultats(JSON.parse(t.slice(deb, fin2 + 1)));
+        var nouveau = await enregistrerResultats(r);
+        vueRemises([nouveau ? "Correction importée : vos notes de labs s'affichent ci-dessous et dans Ma progression." : "Cette correction est déjà en place (ou plus ancienne que celle en place).", "ok"]);
+      } catch (e) { vueRemises(["Fichier refusé : " + e.message, "ko"]); }
+    };
     if ($("exporter")) $("exporter").onclick = async function () {
       this.disabled = true;
       try {
         var nom = await exporter(fin);
-        message("msg-exp", "Fichier « " + nom + " » téléchargé. Remettez-le à votre enseignant.", "ok");
+        message("msg-exp", "Fichier « " + nom + " » téléchargé. Remettez-le à votre " + (FC ? "formateur" : "enseignant") + ".", "ok");
         vueRemisesApres();
       } catch (e) { message("msg-exp", "Export impossible : " + e.message, "ko"); this.disabled = false; }
     };
@@ -624,7 +666,7 @@
 
   async function exporter(sessions) {
     if (DEMO) throw new Error("le compte de démonstration ne remet aucun fichier");
-    if (!I || !I.cle_publique) throw new Error("clé de l'enseignant absente de cette version");
+    if (!I || !I.cle_publique) throw new Error(FC ? "clé du formateur absente de cette version : il doit générer les identifiants de la classe depuis son poste" : "clé de l'enseignant absente de cette version");
     var cree = maintenant();
     var contenu = {
       matricule: U.matricule, nom: U.nom, prenom: U.prenom, cours: C.code, periode: I.periode || null,
@@ -874,7 +916,7 @@
   // ------------------------------------------------------------ mode d'emploi
   function vueAide() {
     if (!AIDE) return vueAccueil();
-    var sections = AIDE.apprenant("evaluation", C.sigle, FC ? Object.assign({}, FC, { reviser: C.revision_type || "diapos", livre: C.libelle_pdf || "le guide du participant", ressources: !!(C.ressources && C.ressources.length) }) : FC).filter(function (s) {
+    var sections = AIDE.apprenant("evaluation", C.sigle, FC ? Object.assign({}, FC, { reviser: C.revision_type || "diapos", livre: C.libelle_pdf || "le guide du participant", labs_formateur: labsFC() && !FC.labs, releve: RELEVE_FC, ressources: !!(C.ressources && C.ressources.length) }) : FC).filter(function (s) {
       return (BADGES_ACTIFS || s.id !== "badges") && (!FC || s.id !== "attestations" || attestationsVisibles()) && (!FC || s.id !== "reviser" || !!C.revision) && (s.id !== "ressources" || !!(C.ressources && C.ressources.length));
     });
     cadre("aide", AIDE.page("Mode d'emploi", "Tout ce qu'il faut savoir pour utiliser NDAP SUKULU, sans quitter l'application.", [{ cle: "apprenant", titre: "Apprenant", sections: sections }]));
@@ -984,7 +1026,7 @@
       case "session": return vueSession(p[1]);
       case "progression": return vueProgression();
       case "remises": return vueRemises();
-      case "resultats": return FC ? vueReleveFC(p[1]) : vueResultats();
+      case "resultats": return FC ? (RELEVE_FC ? vueReleveFC(p[1]) : vueProgression()) : vueResultats();
       case "badges": return vueBadges();
       case "attestations": return vueAttestations(p[1] === "imprimer" ? p[2] : null);
       case "ressources": return vueRessources();
