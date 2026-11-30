@@ -252,6 +252,7 @@
   // tableau de bord, relevé annuel, badges et attestations calculés sur l'appareil.
   function formationContinue(fc) {
     var tri = fc.periode === "trimestre", seuil = fc.seuil || 70;
+    var unite = fc.reviser === "livre" ? "chapitre" : "module";
     var retenue = tri ? "la meilleure tentative du trimestre" : "votre meilleure tentative";
     return [
       { id: "ouvrir", titre: "Ouvrir l'application", html: EVALUATION[0].html.replace(/remise par votre enseignant/g, "qui vous a été communiquée") },
@@ -265,17 +266,26 @@
           note("Votre mot de passe est personnel", "Il ouvre aussi le contenu de la formation et protège vos résultats. Ne le communiquez à personne. Si vous l'avez perdu, demandez-en un nouveau à la personne qui vous a remis vos identifiants.") },
       { id: "ecran", titre: "Découvrir l'écran",
         html: tab(["Menu", "Ce que vous y trouvez"], [
-          ["Mes évaluations", "Une fiche de questions par module, avec les boutons <strong>Réviser</strong> et <strong>Commencer</strong>, puis les labs et les documents à télécharger"],
+          ["Mes évaluations", "Une fiche de questions par " + unite + ", avec les boutons <strong>Réviser</strong> et <strong>Commencer</strong>" + (fc.ressources ? ", puis les labs" : ", puis les labs et les documents à télécharger")],
           ["Ma progression", "Votre tableau de bord : modules atteints, courbe des scores, tableau par module et historique de toutes vos tentatives"],
           ["Mon relevé de notes", "Le relevé annuel, trimestre par trimestre, à télécharger en PDF"],
           ["Mes badges", "Les badges de module obtenus, à accepter"],
           ["Mes attestations", "Les attestations de module du trimestre, à accepter, afficher et imprimer"],
+          ].concat(fc.ressources ? [["Ressources du cours", (fc.livre || "le guide du participant").replace(/^l/, "L") + " et les présentations du cours en PDF, à lire en ligne ou à télécharger"]] : []).concat([
           ["Mode d'emploi", "Cette page"],
           ["Paramètres", "Votre compte, l'affichage clair ou sombre"],
-          ["Se déconnecter", "Ferme votre session sur cet appareil"]]) +
+          ["Se déconnecter", "Ferme votre session sur cet appareil"]])) +
           "<p>Rien n'est à remettre : vos résultats s'affichent dès la fin de chaque fiche.</p>" },
-      { id: "reviser", titre: "Réviser un module",
-        html: "<p>Devant chaque fiche, le bouton <strong>Réviser</strong> ouvre les diapositives de la séance du module, au format PDF, dans un nouvel onglet. Parcourez-les avant de commencer la fiche : elles reprennent l'essentiel du guide du participant.</p>" },
+      { id: "reviser", titre: "Réviser un " + unite,
+        html: fc.reviser === "livre" ?
+          "<p>Devant chaque fiche, le bouton <strong>Réviser</strong> ouvre " + (fc.livre || "le guide du participant") + " dans un nouvel onglet, directement à la première page du chapitre. Relisez le chapitre avant de commencer la fiche : les questions en sont tirées.</p>" :
+          "<p>Devant chaque fiche, le bouton <strong>Réviser</strong> ouvre les diapositives de la séance du module, au format PDF, dans un nouvel onglet. Parcourez-les avant de commencer la fiche : elles reprennent l'essentiel du guide du participant.</p>" },
+      { id: "ressources", titre: "Consulter les ressources du cours",
+        html: "<p>Le menu <strong>Ressources du cours</strong> réunit " + (fc.livre || "le guide du participant") + ", les documents de la formation et toutes les présentations du cours, au format PDF.</p>" +
+          tab(["Bouton", "Ce qu'il fait"], [
+            ["Lire en ligne", "Ouvre la ressource dans un nouvel onglet du navigateur"],
+            ["Télécharger", "Enregistre la ressource sur votre appareil, pour la lire hors connexion"]]) +
+          note("Ressources réservées", "Les fichiers sont protégés. Ils ne s'ouvrent qu'une fois connecté avec votre compte. Ne les diffusez pas en dehors de la formation.") },
       { id: "fiche", titre: "Passer une fiche de questions",
         html: ol(["Dans <strong>Mes évaluations</strong>, repérez la fiche du module et cliquez sur <strong>Commencer</strong>.",
                   "Une fenêtre indique le numéro de la tentative et la durée. Cliquez sur OK : la minuterie démarre.",

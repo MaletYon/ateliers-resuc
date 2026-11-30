@@ -323,7 +323,7 @@
   // ------------------------------------------------------------ gabarit
   function cadre(actif, html) {
     var liens = [["accueil", "Mes évaluations"]].concat(FC ? [["progression", "Ma progression"]] : []).concat(FC ? [["resultats", "Mon relevé de notes"]] : [["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]])
-      .concat(BADGES_ACTIFS ? [["badges", "Mes badges"]] : []).concat(attestationsVisibles() ? [["attestations", "Mes attestations"]] : []).concat(AIDE ? [["aide", "Mode d'emploi"]] : []).concat([["parametres", "Paramètres"]]);
+      .concat(BADGES_ACTIFS ? [["badges", "Mes badges"]] : []).concat(attestationsVisibles() ? [["attestations", "Mes attestations"]] : []).concat(C.ressources && C.ressources.length ? [["ressources", "Ressources du cours"]] : []).concat(AIDE ? [["aide", "Mode d'emploi"]] : []).concat([["parametres", "Paramètres"]]);
     $("menu").innerHTML = liens.map(function (l) {
       return '<a href="#/' + l[0] + '"' + (l[0] === actif ? ' class="actif"' : "") + ">" + l[1] + "</a>";
     }).join("") + '<a href="#/deconnexion" title="' + esc(U.prenom + " " + U.nom + " · " + U.matricule) + '">Se déconnecter</a>';
@@ -385,12 +385,14 @@
             epuise(e, ss) ? '<span class="doux petit">tentatives épuisées</span>' :
             ec ? '<span class="doux petit">une autre session est en cours</span>' :
             '<a class="btn petit" href="#/commencer/' + esc(e.id) + '">Commencer</a>';
-          if (C.revision && C.revision[e.ch] && e.type === "fiche") bouton = '<a class="btn petit second" href="' + esc(C.revision[e.ch]) + '" target="_blank">Réviser</a> ' + bouton;
+          if (C.revision && C.revision[e.ch] && e.type === "fiche") bouton = '<a class="btn petit second" href="' + esc(C.revision[e.ch]) + '" target="_blank" rel="noopener" title="' + (C.revision_type === "livre" ? "Ouvrir le guide à la page du chapitre" : "Ouvrir les diapositives du module") + '">Réviser</a> ' + bouton;
           return "<tr><td>" + esc(e.titre) + "</td><td>" + e.duree + " min</td><td>" + ss.length + (DEMO || FC ? "" : " / " + e.tentatives) + "</td><td>" +
             (der ? etiquetteStatut(der) + (FC && meilleur(e.id, periode()) != null ? ' <span class="petit">meilleur ' + meilleur(e.id, periode()) + " %</span>" : "") : '<span class="doux">non commencée</span>') + '</td><td style="white-space:nowrap">' + bouton + "</td></tr>";
         }).join("") + "</tbody></table></div>";
     });
-    if (C.documents && C.documents.length) {   // cours.yaml « documents » : un bouton par document, chacun une seule fois
+    if (C.ressources && C.ressources.length) {
+      // les documents et les présentations sont dans le menu « Ressources du cours »
+    } else if (C.documents && C.documents.length) {   // cours.yaml « documents » : un bouton par document, chacun une seule fois
       h += '<h2>Le cours</h2><div class="carte"><div class="actions" style="margin-top:0">' + C.documents.map(function (d, i) {
         return '<a class="btn' + (i ? " second" : "") + '" href="' + esc(d.chemin) + '" download>Télécharger ' + esc(d.libelle) + ' (PDF)</a>'; }).join("") + '</div></div>';
     } else if (C.pdf) { var lib = C.libelle_pdf || "le livre du cours";
@@ -849,11 +851,31 @@
     });
   }
 
+  // ------------------------------------------------------------ ressources du cours
+  // cours.yaml « ressources » : le livre du cours, les documents et les présentations en PDF,
+  // chacun à lire en ligne (nouvel onglet) ou à télécharger. Les fichiers scellés sont déchiffrés à la volée.
+  function vueRessources() {
+    var R = C.ressources || [], groupes = [];
+    R.forEach(function (r) { if (groupes.indexOf(r.groupe) < 0) groupes.push(r.groupe); });
+    var h = "<h1>Ressources du cours</h1><p class=\"doux\">Chaque ressource s'ouvre dans un nouvel onglet avec <strong>Lire en ligne</strong>. " +
+      "<strong>Télécharger</strong> l'enregistre sur votre appareil, pour la consulter hors connexion.</p>";
+    groupes.forEach(function (g) {
+      h += "<h2>" + esc(g) + '</h2><div style="overflow-x:auto"><table class="tab" style="table-layout:fixed;min-width:36rem"><colgroup><col><col style="width:8rem"><col style="width:14.5rem"></colgroup>' +
+        "<thead><tr><th>Ressource</th><th>Format</th><th></th></tr></thead><tbody>" +
+        R.filter(function (r) { return r.groupe === g; }).map(function (r) {
+          return "<tr><td>" + esc(r.libelle) + '</td><td>PDF' + (r.taille ? " · " + esc(r.taille) : "") + '</td><td style="white-space:nowrap">' +
+            '<a class="btn petit" href="' + esc(r.chemin) + '" target="_blank" rel="noopener">Lire en ligne</a> ' +
+            '<a class="btn petit second" href="' + esc(r.chemin) + '" download="' + esc(r.nom || "") + '">Télécharger</a></td></tr>';
+        }).join("") + "</tbody></table></div>";
+    });
+    cadre("ressources", h);
+  }
+
   // ------------------------------------------------------------ mode d'emploi
   function vueAide() {
     if (!AIDE) return vueAccueil();
-    var sections = AIDE.apprenant("evaluation", C.sigle, FC).filter(function (s) {
-      return (BADGES_ACTIFS || s.id !== "badges") && (!FC || s.id !== "attestations" || attestationsVisibles()) && (!FC || s.id !== "reviser" || !!C.revision);
+    var sections = AIDE.apprenant("evaluation", C.sigle, FC ? Object.assign({}, FC, { reviser: C.revision_type || "diapos", livre: C.libelle_pdf || "le guide du participant", ressources: !!(C.ressources && C.ressources.length) }) : FC).filter(function (s) {
+      return (BADGES_ACTIFS || s.id !== "badges") && (!FC || s.id !== "attestations" || attestationsVisibles()) && (!FC || s.id !== "reviser" || !!C.revision) && (s.id !== "ressources" || !!(C.ressources && C.ressources.length));
     });
     cadre("aide", AIDE.page("Mode d'emploi", "Tout ce qu'il faut savoir pour utiliser NDAP SUKULU, sans quitter l'application.", [{ cle: "apprenant", titre: "Apprenant", sections: sections }]));
     AIDE.brancher();
@@ -965,6 +987,7 @@
       case "resultats": return FC ? vueReleveFC(p[1]) : vueResultats();
       case "badges": return vueBadges();
       case "attestations": return vueAttestations(p[1] === "imprimer" ? p[2] : null);
+      case "ressources": return vueRessources();
       case "aide": return vueAide();
       case "parametres": return vueParametres();
       case "deconnexion": return window.NS_DECONNEXION();
