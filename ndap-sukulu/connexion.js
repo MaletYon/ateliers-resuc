@@ -22,7 +22,7 @@
   // logo de l'organisme à l'extrême droite du pied de page, MaletYon à gauche (cours.yaml « logo_pied »), facultatif
   (function () { var sp = document.getElementById("pied"); if (C.logo_pied && sp && !document.getElementById("logo-pied")) { var ft = sp.parentNode, im = document.createElement("img"); im.id = "logo-pied"; im.src = "img/" + C.logo_pied; im.alt = ""; im.style.margin = "0 0 0 8px"; ft.style.display = "flex"; ft.style.alignItems = "center"; ft.style.justifyContent = "space-between"; ft.appendChild(im); } })();
   // cours.yaml « logos_pied » : logos des partenaires alignés après le texte du pied de page (RESUC, 02/12/2026)
-  (function () { var sp = document.getElementById("pied"); if (C.logos_pied && C.logos_pied.length && sp && !document.getElementById("logos-pied")) { var d = document.createElement("span"); d.id = "logos-pied"; d.style.cssText = "display:inline-flex;gap:6px;align-items:center;margin-left:10px;vertical-align:middle"; C.logos_pied.forEach(function (f) { var im = document.createElement("img"); im.src = "img/" + f; im.alt = ""; im.style.cssText = "height:30px;background:#fff;padding:2px;border-radius:4px"; d.appendChild(im); }); sp.parentNode.insertBefore(d, sp.nextSibling); } })();
+  (function () { var sp = document.getElementById("pied"); if (C.logos_pied && C.logos_pied.length && sp && !document.getElementById("logos-pied")) { var d = document.createElement("span"); d.id = "logos-pied"; d.style.cssText = "display:inline-flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;margin:6px 0 0 10px;vertical-align:middle;max-width:100%"; C.logos_pied.forEach(function (f) { var im = document.createElement("img"); im.src = "img/" + f; im.alt = ""; im.style.cssText = "height:34px;width:auto;background:#fff;padding:2px;border-radius:4px"; d.appendChild(im); }); sp.parentNode.insertBefore(d, sp.nextSibling); } })();
     document.title = "NDAP SUKULU · " + C.sigle;
     document.getElementById("menu").innerHTML = "";
     try { var t = localStorage.getItem("ndap-sukulu:theme"); if (t) document.documentElement.setAttribute("data-theme", t); } catch (e) {}
@@ -76,7 +76,7 @@
       location.hash = "#/accueil"; location.reload();
     };
     var s = document.createElement("script");
-    s.src = C.mode === "evaluation" ? "eval.js?v=202612021948" : "app.js?v=202612021948";   // évaluation sans corrigé, ou révision
+    s.src = C.mode === "evaluation" ? "eval.js?v=202612022123" : "app.js?v=202612022123";   // évaluation sans corrigé, ou révision
     document.body.appendChild(s);
   }
 

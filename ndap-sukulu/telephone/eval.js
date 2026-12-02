@@ -1173,7 +1173,7 @@
         m.attestation = { module: num, titre: c.titre, nom: U.nom, prenom: U.prenom, note: me.moyenne, fiches: 1, labs: 0, date: (date || maintenant()).slice(0, 10), numero: numero,
           annee: tri ? libPeriode(per) : an, periode: tri ? libPeriode(per).replace(/ trimestre /, " trim. ") : null, continue_: true, chapitres: [c.titre],
           contexte: { titre: C.titre, sigle: C.sigle, pied: C.pied, seuil: SEUIL_FC, lien: txt, titre_document: A.titre_document, sous_titre: c.titre,
-            bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, logos_bandeau: (A.logos_bandeau || []).map(function (f) { return "img/" + f; }), qualite: "Le formateur",
+            bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, logos_bandeau: (A.logos_bandeau || []).map(function (f) { return "img/" + f; }), entete: A.entete ? { haut: A.entete.haut, bas: A.entete.bas, logos: (A.entete.logos || []).map(function (f) { return "img/" + f; }) } : null, qualite: "Le formateur",
             texte_bas: "Elle est calculée par la salle de classe à partir des tentatives enregistrées, la meilleure " + (tri ? "du trimestre " : "") + "étant retenue. Elle vaut avec les signatures apposées. Le code ci-contre reprend son contenu." } };
       }
       return m;
