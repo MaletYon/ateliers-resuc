@@ -36,6 +36,7 @@
     ".att-sig{flex:none;width:54mm;text-align:center;color:#012F6B;font-size:9.1pt;line-height:1.25}.att-sig span{display:block;font-size:8.8pt;color:#5B6770}" +
     ".att-sig img{display:block;height:20mm;max-width:54mm;margin:.6mm auto 0;object-fit:contain}.att-sig b{display:block}" +
     ".att-sigs{display:flex;gap:3mm;flex:none}.att-sigs .att-sig{width:46mm}.att-sigs .att-sig img{height:15mm}.att-sigs .att-vide{height:15mm}.att-sigs .att-sig b{font-size:7.6pt;line-height:1.15}" +
+    ".att-logos{display:flex;gap:2.5mm;justify-content:center;align-items:center;margin-top:1.6mm}.att-haut .att-logos img{height:9mm;background:#fff;padding:.8mm;border-radius:1.5mm}" +
     ".att-haut img.att-blanc{background:#fff;padding:1.2mm;border-radius:2mm;height:17mm}.att-haut img.att-large{height:10mm;padding:2mm}" +
     "@media print{body.mode-att{background:#fff}.att-outils{display:none}.att{margin:0}}";
   // a : attestation délivrée ; x : { titre, sigle, pied, seuil, enseignant, mention, lien, logo, signature }
@@ -43,19 +44,24 @@
   function html(a, x) {
     var segs = String(x.pied || "").split(" · "), contexte = segs.slice(1).filter(function (s) { return !/^©/.test(s); }).join(" · ");
     // Document propre au cours (cours.yaml, clé « attestation ») : bandeau, logos, titre et qualité du signataire
-    var doc = x.titre_document, qual = x.qualite || "L'enseignant";
+    var doc = x.titre_document, qual = x.qualite || "L'enseignant", part = !!a.partie;   // a.partie : attestation de partie (cours académiques)
     var haut = x.bandeau
-      ? (x.logo_gauche ? '<img class="att-blanc" src="' + esc(x.logo_gauche) + '" alt="">' : "") + "<div><p>" + esc(x.titre) + "</p><h2>" + esc(x.bandeau) + "</h2></div>" +
+      ? (x.logo_gauche ? '<img class="att-blanc" src="' + esc(x.logo_gauche) + '" alt="">' : "") + "<div><p>" + esc(x.titre) + "</p><h2>" + esc(x.bandeau) + "</h2>" +
+        // x.logos_bandeau : rangée de logos sous le bandeau (RESUC : MINAS, PFSAIE, RESUC, Banque mondiale)
+        (x.logos_bandeau && x.logos_bandeau.length ? '<div class="att-logos">' + x.logos_bandeau.map(function (l) { return '<img src="' + esc(l) + '" alt="">'; }).join("") + "</div>" : "") + "</div>" +
         (x.logo_droite ? '<img class="att-blanc att-large" src="' + esc(x.logo_droite) + '" alt="">' : "")
       : '<img src="' + esc(x.logo || "maletyon_logo.jpeg") + '" alt="MaletYon"><div><p>Les cours ouverts en audit, sécurité et investigation numérique</p><h2>' +
         esc(x.titre) + '</h2></div><img src="img/logo-ndap-sukulu.png" alt="NDAP SUKULU">';
-    var tuiles = [[a.note + " %", doc && !a.periode && !a.continue_ ? "Note du parcours" : "Note du module"], a.periode ? [a.periode, "Période"] : [a.fiches + " / " + a.fiches, "Fiches de chapitre remises"]];
+    var tuiles = part ? [[a.note + " %", "Note de la partie"], [a.niveau, "Niveau"], [a.fiches + (a.fiches > 1 ? " chapitres" : " chapitre"), a.prologue ? "Fiche close" : "Chapitres clos et examen"]] :
+      [[a.note + " %", doc && !a.periode && !a.continue_ ? "Note du parcours" : "Note du module"], a.periode ? [a.periode, "Période"] : [a.fiches + " / " + a.fiches, "Fiches de chapitre remises"]];
     if (a.labs) tuiles.push([a.labs + " / " + a.labs, "Laboratoires réalisés"]);
     tuiles.push([x.seuil + " %", "Seuil de réussite"]);
     return '<article class="att"><header class="att-haut">' + haut + '</header><div class="att-filet"></div>' +
-      '<div class="att-centre"><h1>' + esc(doc || "ATTESTATION DE RÉUSSITE") + '</h1><p class="att-sous">' + (doc ? esc(x.sous_titre || a.titre) : "Module " + a.module + " · " + esc(a.titre)) +
-      '</p><p class="att-texte">' + (doc ? esc(qual) + " atteste que" : "MaletYon atteste que") + '</p><p class="att-nom">' +
-      esc((a.nom + " " + (a.prenom || "")).trim()) + '</p><p class="att-texte">' + (a.periode || a.continue_ ?
+      '<div class="att-centre"><h1>' + esc(doc || "ATTESTATION DE RÉUSSITE") + '</h1><p class="att-sous">' + (part ? (a.prologue ? "" : "Partie " + a.module + " · ") + esc(a.titre) : doc ? esc(x.sous_titre || a.titre) : "Module " + a.module + " · " + esc(a.titre)) +
+      '</p><p class="att-texte">' + (doc || part ? esc(qual) + " atteste que" : "MaletYon atteste que") + '</p><p class="att-nom">' +
+      esc((a.nom + " " + (a.prenom || "")).trim()) + '</p><p class="att-texte">' + (part ?
+        "a validé, le <b>" + esc(dateLongue(a.date)) + "</b>, " + (a.prologue ? "le prologue" : "la partie " + a.module) + " du cours <b>" + esc(x.titre) + " (" + esc(x.sigle) + ")</b> avec le niveau <b>" + esc(a.niveau) + "</b>.</p>" :
+        a.periode || a.continue_ ?
         "a atteint, le <b>" + esc(dateLongue(a.date)) + "</b>, la note minimale du module " + a.module + " de la formation <b>" + esc(x.titre) + " (" + esc(x.sigle) + ")</b>.</p>" :
         "a validé, le <b>" + esc(dateLongue(a.date)) + "</b>, " + (doc ? "son parcours <b>" + esc(a.titre) + "</b>" : "le module " + a.module) + " du cours <b>" + esc(x.titre) + " (" + esc(x.sigle) + ")</b>.</p>") +
       '<div class="att-chiffres">' + tuiles.map(function (t) { return "<div><b>" + t[0] + "</b><span>" + t[1] + "</span></div>"; }).join("") + "</div>" +

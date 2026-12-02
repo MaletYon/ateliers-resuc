@@ -356,9 +356,89 @@
     ];
   }
   // sigle : sigle du cours, pour nommer le dossier conseillé à la racine du disque ; fc : réglages de formation continue
+  // Cours académiques (cours.yaml « academique ») : mêmes écrans que la formation continue, règles du 30/11/2026.
+  function academique(fc) {
+    var n = fc.tentatives || 3, seuil = fc.seuil || 60;
+    var base = formationContinue(Object.assign({}, fc, { periode: "tout", reviser: "livre", livre: fc.livre || "le livre du cours" }));
+    var R = {
+      ecran: { id: "ecran", titre: "Découvrir l'écran",
+        html: tab(["Menu", "Ce que vous y trouvez"], [
+          ["Mes évaluations", "Une table par partie du cours : la fiche de chaque chapitre (boutons <strong>Réviser</strong>, <strong>Commencer</strong>, <strong>Clore le chapitre</strong>, <strong>Regarder la correction</strong>), les labs, puis l'examen de la partie"],
+          ["Ma progression", "Votre tableau de bord : chapitres et parties clos, note de chaque partie, note des ateliers, composantes de la note du semestre, explication du calcul et historique"],
+          ["Mon relevé de notes", "Le relevé semestriel, provisoire tant que des notes manquent, à télécharger en PDF"]]
+          .concat(fc.labs_formateur ? [["Mes labs à remettre", "L'export de vos labs pour l'enseignant et l'import de sa correction"]] : []).concat([
+          ["Mes badges", "Un badge par chapitre, à accepter"],
+          ["Mes attestations", "Une attestation par partie close, à accepter, afficher et imprimer"]])
+          .concat(fc.ressources ? [["Ressources du cours", "Le livre du cours et les présentations, à lire en ligne ou à télécharger"]] : []).concat([
+          ["Mode d'emploi", "Cette page"], ["Paramètres", "Votre compte, le changement de navigateur, l'affichage"], ["Se déconnecter", "Ferme votre session sur cet appareil"]])) },
+      fiche: { id: "fiche", titre: "Passer une fiche de questions",
+        html: ol(["Dans <strong>Mes évaluations</strong>, repérez la fiche du chapitre et cliquez sur <strong>Commencer</strong>.",
+                  "Une fenêtre indique le numéro de la tentative (sur " + n + ") et la durée. Cliquez sur OK : la minuterie démarre.",
+                  "Répondez : cochez une proposition pour un QCM, choisissez Vrai ou Faux, ou tapez le mot manquant.",
+                  "Cliquez sur <strong>Enregistrer et terminer</strong>. Votre note s'affiche, sans la correction."]) +
+          tab(["Situation", "Ce qui se passe"], [
+            ["Vous cliquez sur Enregistrer et terminer", "La tentative est notée. Seule la note s'affiche"],
+            ["Vous cliquez sur Quitter sans enregistrer", "Vous pouvez reprendre tant que le délai court"],
+            ["Le temps s'écoule pendant que vous travaillez", "La tentative est terminée et notée automatiquement"],
+            ["Le délai expire alors que vous aviez quitté", "La tentative est close et compte pour 0"]]) +
+          ul(["Chaque fiche se passe <strong>" + n + " fois au plus</strong>. Toutes vos tentatives sont enregistrées.",
+              "Votre <strong>meilleure</strong> tentative est retenue. Une tentative abandonnée vaut 0.",
+              "Les questions sont tirées au sort à chaque tentative.",
+              "Une seule session peut être en cours à la fois."]) },
+      progression: { id: "progression", titre: "Suivre votre progression",
+        html: "<p>Le menu <strong>Ma progression</strong> se met à jour après chaque tentative.</p>" +
+          tab(["Rubrique", "Ce qu'elle montre"], [
+            ["Les chiffres clés", "Chapitres clos, parties closes, note des ateliers en pourcentage et sur 20"],
+            ["Évolution des scores", "Vos dernières tentatives, avec le seuil de " + seuil + " %"],
+            ["Par partie", "Pour chaque partie, le calcul de sa note, puis chaque chapitre et l'examen : note retenue, tentatives, état"],
+            ["Note du semestre", "Les trois composantes (labs, ateliers, examen en salle) et la note provisoire"],
+            ["Comment votre note est calculée", "Les règles de calcul, rappelées ci-dessous"],
+            ["Historique", "Toutes vos tentatives : date, évaluation, numéro, durée, note, état"]]) }
+    };
+    var CLOTURE = { id: "cloture", titre: "Clore un chapitre et regarder sa correction",
+      html: "<p>Un chapitre est <strong>clos</strong> de deux façons : automatiquement après sa " + n + "e tentative, ou quand vous cliquez sur <strong>Clore le chapitre</strong>. Vous pouvez vous arrêter dès la première tentative si sa note vous convient. La clôture est définitive.</p>" +
+        ol(["Une fois le chapitre clos, le bouton <strong>Regarder la correction</strong> apparaît sur sa ligne.",
+            "Cliquez dessus et confirmez. La correction de toutes vos tentatives s'affiche : juste ou à revoir, réponse attendue et explication.",
+            "Prenez vos notes. Quand vous quittez la page, elle ne se rouvre plus."]) +
+        note("Une seule consultation", "La correction se consulte une fois. Elle ne peut pas s'ouvrir pendant que vous composez l'examen d'une partie.") };
+    var EXAMEN = { id: "examen", titre: "Passer l'examen d'une partie",
+      html: "<p>Chaque partie du cours se termine par un examen. Il s'ouvre quand <strong>tous les chapitres de la partie sont clos</strong>, réussis ou non. Ses questions sont tirées de l'ensemble des chapitres de la partie.</p>" +
+        ul(["L'examen se passe " + n + " fois au plus. La meilleure tentative est retenue.",
+            "Il se clôt après la dernière tentative ou par le bouton <strong>Clore l'examen</strong>. La partie est alors close.",
+            "Le prologue est à lui seul sa partie : il n'a pas d'examen et sa fiche vaut toute la partie."]) };
+    var CALCUL = { id: "calcul", titre: "Comprendre le calcul de vos notes",
+      html: ol(["Pour chaque fiche et chaque examen, la meilleure de vos " + n + " tentatives est retenue. Une tentative abandonnée vaut 0.",
+                "Note d'une partie = 40 % de l'examen de la partie + 60 % de la moyenne de ses chapitres.",
+                "Note des ateliers questions-réponses = moyenne des parties, chacune pondérée par son nombre de chapitres.",
+                "Note du semestre = labs 20 % + ateliers 40 % + examen final en salle 40 %. Les labs et l'examen en salle sont notés par votre enseignant.",
+                "Tout se calcule en pourcentage. Sur le relevé seulement, le pourcentage devient une note sur 20 : 60 % donne 10/20 et 100 % donne 20/20, soit (pourcentage − 20) / 4. En dessous de 20 %, la note est 0."]) +
+        note("Exemple", "Examen à 70 %, chapitres à 80 % de moyenne : la partie vaut 0,4 × 70 + 0,6 × 80 = 76 %, soit 14/20 sur le relevé.") };
+    var RELEVE = { id: "resultats", titre: "Télécharger votre relevé de notes",
+      html: ol(["Ouvrez <strong>Mon relevé de notes</strong>.",
+                "Vérifiez le relevé : la note de chaque partie, celle des ateliers, puis les trois composantes de la note du semestre et le détail par chapitre.",
+                "Cliquez sur <strong>Télécharger en PDF</strong> et choisissez Enregistrer au format PDF dans la fenêtre d'impression."]) +
+        ul(["Le relevé est semestriel : une matière par semestre.", "Il reste <strong>provisoire</strong> tant qu'une partie est ouverte ou que les notes de labs et d'examen en salle ne sont pas arrivées.",
+            "Il porte la signature de l'enseignant et un QR code qui reprend son contenu."]) };
+    var ATTEST = { id: "attestations", titre: "Accepter et imprimer une attestation de partie",
+      html: "<p>Une attestation est remise pour chaque partie, à sa clôture, si la note de la partie atteint " + seuil + " %. Son niveau suit celui des badges : Acquis (" + seuil + " à 70 %), Validé (70 à 85 %), Maîtrise (85 à 95 %), Excellence (95 à 100 %).</p>" +
+        ol(["Ouvrez le menu <strong>Mes attestations</strong>. Une attestation obtenue porte la mention « obtenue, à accepter ».",
+            "Cliquez sur <strong>Accepter cette attestation</strong>, vérifiez votre nom, puis confirmez.",
+            "Cliquez sur <strong>Afficher et imprimer</strong>, puis sur <strong>Imprimer ou enregistrer en PDF</strong>. Choisissez A4 paysage, marges « aucune », arrière-plans activés."]) };
+    var BADGE = { id: "badges", titre: "Gagner et accepter un badge", html: BADGES.html.replace(/<div class="encadre"><strong>Badge signé<\/strong>.*<\/div>$/,
+      note("Badge du cours", "Le badge d'un chapitre se calcule à partir de votre tableau de bord, dès qu'une tentative de sa fiche est notée. Seule la meilleure tentative compte.")) };
+    var out = [];
+    base.forEach(function (s) {
+      var x = s.id === "resultats" ? RELEVE : s.id === "attestations" ? ATTEST : s.id === "badges" ? BADGE : R[s.id] || s;
+      out.push(x);
+      if (s.id === "fiche") { out.push(CLOTURE); out.push(EXAMEN); }
+      if (s.id === "progression") out.push(CALCUL);
+    });
+    return out;
+  }
+
   function apprenant(mode, sigle, fc) {
     var ev = mode === "evaluation", nom = String(sigle || "COURS").replace(/[^A-Za-z0-9_-]/g, "");
-    return (fc ? formationContinue(fc).filter(function (x) { return (fc.releve !== false || x.id !== "resultats") && (fc.labs_formateur || x.id !== "remettre-lab"); }) : ev ? EVALUATION : REVISION).map(function (s) {
+    return (fc ? (fc.academique ? academique(fc) : formationContinue(fc)).filter(function (x) { return (fc.releve !== false || x.id !== "resultats") && (fc.labs_formateur || x.id !== "remettre-lab"); }) : ev ? EVALUATION : REVISION).map(function (s) {
       return { id: s.id, titre: s.titre, html: s.html.replace(/\{SIGLE\}/g, nom)
         .replace(/\{EXPORTS\}/g, fc ? "votre contexte de session" : ev ? "vos fichiers de synthèse, votre contexte de session" : "votre progression")
         .replace(/\{RECUS\}/g, ev ? "le fichier <code>resultats.js</code>" : "les fichiers du cours") };

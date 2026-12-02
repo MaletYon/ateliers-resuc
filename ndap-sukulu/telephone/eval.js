@@ -31,7 +31,10 @@
   // Formation continue (cours.yaml « formation_continue ») : tentatives illimitées, score calculé sur l'appareil,
   // chaque tentative historisée dans « Ma progression ». periode « trimestre » : la meilleure tentative du trimestre
   // est retenue ; alerte_seuil : fenêtre qui annonce que le module a atteint le seuil pour la période.
-  var FC = CFG.formation_continue || null;
+  // Cours académique (cours.yaml « academique ») : reprend la notation sur l'appareil des formations continues,
+  // avec 3 tentatives, clôture des chapitres, examens de partie, correction unique et relevé semestriel.
+  var ACAD = CFG.academique || null;
+  var FC = CFG.formation_continue || (ACAD ? { seuil: ACAD.seuil || CFG.seuil || 60, periode: "tout", releve: true, labs: false } : null);
   var SEUIL_FC = FC ? (FC.seuil || CFG.seuil || 70) : 70;
   // formation_continue.releve: false (RESUC, OPJ-APJ) : pas de relevé annuel, seulement « Ma progression » détaillée.
   var RELEVE_FC = !!FC && FC.releve !== false;
@@ -77,6 +80,7 @@
     qParId = {}; F.questions.forEach(function (q) { qParId[q.id] = q; });
     labParId = {}; F.labs.forEach(function (l) { labParId[l.id] = l; });
     evParId = {}; F.toutes.forEach(function (e) { evParId[e.id] = e; });
+    if (ACAD) construireParties();
     // indicateur en lecture seule (tests et diagnostic) : aucune donnée personnelle
     window.NS_EVAL_INFO = { questions: F.questions.length, evaluations: EVALS.length, labs: F.labs.length, ajouts: !!A };
   }
@@ -120,8 +124,8 @@
 
   // ------------------------------------------------------------ tirage d'une fiche
   async function tirer(ev, tentative) {
-    var r = rng(await K.sha256hex(U.id + "|" + ev.id + "|" + tentative));
-    var pool = QUESTIONS.filter(function (q) { return q.ch === ev.ch; });
+    var r = rng(await K.sha256hex(U.id + "|" + ev.id + "|" + tentative + (ACAD ? "|acad" : "")));   // tirage neuf, distinct des anciennes tentatives
+    var pool = QUESTIONS.filter(function (q) { return ev.chs ? ev.chs.indexOf(q.ch) >= 0 : q.ch === ev.ch; });
     var choisis = [], plan = ev.tirage || {};
     Object.keys(plan).forEach(function (t) {
       melanger(pool.filter(function (q) { return q.type === t; }), r).slice(0, plan[t]).forEach(function (q) { choisis.push(q.id); });
@@ -138,12 +142,13 @@
     return String(x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
       .replace(/[’']/g, "'").replace(/[«»"]/g, "").replace(/\s+/g, " ").trim();
   }
-  function estJuste(q, rep) {
-    if (rep == null || String(rep).trim() === "" || q.r == null) return false;
-    if (q.type === "qcm") return Number(rep) === q.r;
-    if (q.type === "vf") return rep === (q.r ? "vrai" : "faux");
+  function estJuste(q, rep, r) {
+    if (r === undefined) r = q.r;
+    if (rep == null || String(rep).trim() === "" || r == null) return false;
+    if (q.type === "qcm") return Number(rep) === r;
+    if (q.type === "vf") return rep === (r ? "vrai" : "faux");
     var n = norm(rep);
-    return (Array.isArray(q.r) ? q.r : [q.r]).some(function (a) {
+    return (Array.isArray(r) ? r : [r]).some(function (a) {
       var b = norm(a);
       return n === b || n.replace(/s$/, "") === b.replace(/s$/, "") || n.replace(/^(l'|le |la |les |un |une |des )/, "") === b;
     });
@@ -163,9 +168,13 @@
     return K.sha256hex(l.id + "|" + c.id + "|" + v);
   }
   async function noter(s) {
-    if (s.type !== "fiche" && !FC.labs) return null;   // labs : correction en ligne à venir
-    if (s.type === "fiche") {
-      var ok = s.questions.filter(function (qid) { return qParId[qid] && estJuste(qParId[qid], s.reponses[qid]); }).length;
+    if (s.type !== "fiche" && s.type !== "examen" && !FC.labs) return null;   // labs : correction en ligne à venir
+    if (s.questions) {
+      var ok = 0;
+      for (var n = 0; n < s.questions.length; n++) {
+        var q = qParId[s.questions[n]]; if (!q) continue;
+        var c = await corrige(q); if (c && estJuste(q, s.reponses[s.questions[n]], c.r)) ok++;
+      }
       return s.questions.length ? Math.round(100 * ok / s.questions.length) : 0;
     }
     var l = labParId[s.eval]; if (!l) return 0;
@@ -190,10 +199,11 @@
     });
     return m;
   }
-  function bonneReponse(q) {
-    if (q.type === "qcm") return q.options[q.r];
-    if (q.type === "vf") return q.r ? "Vrai" : "Faux";
-    return (Array.isArray(q.r) ? q.r : [q.r]).join(" ou ");
+  function bonneReponse(q, r) {
+    if (r === undefined) r = q.r;
+    if (q.type === "qcm") return q.options[r];
+    if (q.type === "vf") return r ? "Vrai" : "Faux";
+    return (Array.isArray(r) ? r : [r]).join(" ou ");
   }
   function nomModule(ch) { var c = chapParId[ch]; return c ? (c.court ? c.court + " · " : "") + c.titre : ch; }
   // Un module = les évaluations actives d'un chapitre ; moyenne des meilleures notes de la période, toutes requises.
@@ -343,6 +353,329 @@
     $("rel-pdf").onclick = function () { window.print(); };
   }
 
+  // ------------------------------------------------------------ cours académiques (cours.yaml « academique »)
+  // Règles validées par l'auteur le 30/11/2026 (COURS\Formations Continues\REPRISE_20261130.md) :
+  //  - 3 tentatives par évaluation, toutes historisées ; la meilleure est retenue ; une tentative abandonnée vaut 0 ;
+  //  - un chapitre est clos après la 3e tentative ou par « Clore le chapitre » (définitif) ; l'examen d'une partie
+  //    s'ouvre quand tous ses chapitres sont clos ; pendant les tentatives, seule la note s'affiche ;
+  //  - la correction se consulte une seule fois, chapitre (ou examen) clos, jamais pendant un examen de partie ;
+  //  - partie = examen 40 % + moyenne des chapitres 60 % (prologue : sa fiche vaut 100 %) ;
+  //  - ateliers questions-réponses = moyenne des parties pondérée par leur nombre de chapitres ;
+  //  - semestre = labs 20 % + ateliers 40 % + examen final en salle 40 % ; tout en pourcentage, conversion sur 20
+  //    au seul calcul du relevé : note = (pourcentage - 20) / 4, bornée entre 0 et 20 (60 % = 10/20).
+  var PARTIES = [], CORR_OUVERTE = null;
+  var SEUIL_ACAD = ACAD ? (ACAD.seuil || CFG.seuil || 60) : 60;
+  function construireParties() {
+    PARTIES = []; var cur = null, n = 0;
+    D.chapitres.forEach(function (c) {
+      var f = EVALS.filter(function (e) { return e.type === "fiche" && e.ch === c.id; })[0];
+      if (!f) return;   // chapitre sans fiche : hors notes
+      var prologue = !/^C\d+/.test(c.id);
+      if (prologue || !cur || cur.prologue || cur.titre !== c.partie) {
+        cur = { prologue: prologue, num: prologue ? 0 : ++n, titre: prologue ? (c.court || "Prologue") + " · " + c.titre : c.partie, chs: [], fiches: [] };
+        cur.id = prologue ? "PRO-" + c.id : "P" + cur.num;
+        PARTIES.push(cur);
+      }
+      cur.chs.push(c.id); cur.fiches.push(f);
+    });
+    var X = ACAD.examen || CFG.examen || {};
+    PARTIES.forEach(function (p) {
+      if (p.prologue) return;
+      var ev = { id: "EXAM-" + p.id, type: "examen", ch: "EXAM-" + p.id, partie: p.id, chs: p.chs.slice(), titre: "Examen de la partie " + p.num + " · " + p.titre,
+                 questions: X.questions || 20, tirage: X.tirage || CFG.tirage, duree: X.duree || 30 };
+      p.examen = ev; EVALS.push(ev); evParId[ev.id] = ev;
+    });
+    EVALS.forEach(function (e) { e.tentatives = ACAD.tentatives || 3; });
+  }
+  function partieDe(e) { return PARTIES.filter(function (p) { return p.id === e.partie || p.chs.indexOf(e.ch) >= 0; })[0] || null; }
+  function finies(evId) { return sessionsDe(evId).filter(function (x) { return x.statut !== "en_cours"; }); }
+  function estClose(ev) { return !!(S.clos || {})[ev.id] || finies(ev.id).length >= ev.tentatives; }
+  function noteRetenue(evId) {   // meilleure tentative terminée, abandon = 0 ; null si aucune
+    var m = null;
+    finies(evId).forEach(function (x) { var v = x.statut === "remise" && x.score != null ? x.score : 0; m = m == null ? v : Math.max(m, v); });
+    return m;
+  }
+  function examOuvert(p) { return p.fiches.every(estClose); }
+  function partieClose(p) { return p.prologue ? estClose(p.fiches[0]) : estClose(p.examen); }
+  function examenEnCours() { var s = enCours(); return !!(s && s.type === "examen"); }
+  function bilanPartie(p) {
+    var chap = p.fiches.map(function (f) { return { ch: f.ch, ev: f, note: noteRetenue(f.id), close: estClose(f) }; });
+    var moyChap = chap.reduce(function (a, c) { return a + (c.note || 0); }, 0) / chap.length;
+    var ex = p.examen ? noteRetenue(p.examen.id) : null;
+    return { p: p, chap: chap, moyChap: moyChap, examen: ex, nb: chap.length, close: partieClose(p),
+             note: p.prologue ? (chap[0].note || 0) : 0.4 * (ex || 0) + 0.6 * moyChap };
+  }
+  function bilanAteliers() {
+    var B = PARTIES.map(bilanPartie), n = B.reduce(function (a, b) { return a + b.nb; }, 0);
+    return { parties: B, nb: n, pct: n ? B.reduce(function (a, b) { return a + b.note * b.nb; }, 0) / n : null, complet: B.every(function (b) { return b.close; }) };
+  }
+  function vers20(p) { return p == null ? null : Math.min(20, Math.max(0, (p - 20) / 4)); }
+  function pc(v) { return v == null ? "–" : String(Math.round(v * 100) / 100).replace(".", ",") + " %"; }
+  function n20(v) { return v == null ? "–" : String(Number(v).toFixed(2)).replace(".", ",") + " / 20"; }
+  function bilanSemestre() {
+    var A = bilanAteliers(), labs = EVALS.filter(function (e) { return e.type === "lab"; });
+    // note de lab : rendue par l'enseignant sur 20 (pourcentage / 5), ramenée en pourcentage puis convertie comme le reste
+    var pl = labs.map(function (l) { var x = noteFormateur(l.id); return x == null ? null : x * 5; });
+    var recus = pl.filter(function (v) { return v != null; }).length;
+    var labsPct = labs.length ? pl.reduce(function (a, v) { return a + (v || 0); }, 0) / labs.length : null;
+    var R = S.resultats && S.resultats.contenu, salle = R && R.examen_salle != null && R.examen_salle !== "" ? Number(R.examen_salle) : null;   // sur 20, saisi par l'enseignant
+    var pL = labs.length ? 0.2 : 0, pA = labs.length ? 0.4 : 0.6, pS = 0.4;   // cours sans lab : ateliers 60 %
+    var l20 = labs.length ? vers20(labsPct) : null, a20 = vers20(A.pct);
+    var sem = pL * (l20 || 0) + pA * (a20 || 0) + pS * (salle || 0);
+    return { A: A, labs: labs, labsPct: labsPct, recus: recus, l20: l20, a20: a20, salle: salle, poids: [pL, pA, pS], sem: sem,
+             provisoire: !A.complet || recus < labs.length || salle == null };
+  }
+  function niveauAcad(p) { return p == null ? null : p >= 95 ? "Excellence" : p >= 85 ? "Maîtrise" : p >= 70 ? "Validé" : p >= SEUIL_ACAD ? "Acquis" : null; }
+
+  // Accueil : une table par partie (fiches des chapitres, labs, examen de la partie)
+  function ligneAcad(e, p, ec) {
+    var ss = sessionsDe(e.id), fin = finies(e.id), cours = ss.filter(function (s) { return s.statut === "en_cours"; })[0];
+    var lab = e.type === "lab", close = !lab && estClose(e), verrou = e.type === "examen" && !examOuvert(p), b = [];
+    if (C.revision && C.revision[e.ch] && e.type === "fiche") b.push('<a class="btn petit second" href="' + esc(C.revision[e.ch]) + '" target="_blank" rel="noopener" title="Ouvrir le livre du cours à la page du chapitre">Réviser</a>');
+    if (cours) b.push('<a class="btn petit" href="#/session/' + esc(cours.sid) + '">Reprendre</a>');
+    else if (verrou) b.push('<span class="doux petit">s\'ouvre quand tous les chapitres de la partie sont clos</span>');
+    else if (close || ss.length >= e.tentatives) b.push("");
+    else if (ec) b.push('<span class="doux petit">une autre session est en cours</span>');
+    else if (!corrigeDisponible(e)) b.push('<span class="doux petit">réservé aux étudiants inscrits</span>');
+    else b.push('<a class="btn petit" href="#/commencer/' + esc(e.id) + '">Commencer</a>');
+    if (!lab && !close && !cours && fin.length) b.push('<button class="btn petit second" type="button" data-clore="' + esc(e.id) + '">' + (e.type === "examen" ? "Clore l'examen" : "Clore le chapitre") + "</button>");
+    if (close) b.push((S.corrections || {})[e.id] ? '<span class="doux petit">correction consultée</span>' : '<a class="btn petit" href="#/correction/' + esc(e.id) + '">Regarder la correction</a>');
+    var etat = lab ? (ss.length ? etiquetteStatut(ss[ss.length - 1]) : '<span class="doux">non commencé</span>') :
+      close ? '<span class="etiquette ok">clos</span>' : verrou ? '<span class="doux petit">verrouillé</span>' :
+      cours ? '<span class="etiquette avert">en cours</span>' : fin.length ? '<span class="etiquette avert">ouvert</span>' : '<span class="doux">non commencé</span>';
+    return "<tr><td>" + esc(e.titre) + "</td><td>" + e.duree + " min</td><td>" + ss.length + " / " + e.tentatives + "</td><td>" + (lab ? celluleLab(e.id) : pc(noteRetenue(e.id))) +
+      "</td><td>" + etat + '</td><td style="white-space:nowrap">' + b.join(" ") + "</td></tr>";
+  }
+  function tableauAcad(ec) {
+    return PARTIES.map(function (p) {
+      var bp = bilanPartie(p), lignes = p.fiches.slice();
+      EVALS.forEach(function (e) { if (e.type === "lab" && p.chs.indexOf(e.ch) >= 0) lignes.push(e); });
+      if (p.examen) lignes.push(p.examen);
+      return "<h2>" + (p.prologue ? esc(p.titre) : "Partie " + p.num + " · " + esc(p.titre)) + '</h2><div style="overflow-x:auto"><table class="tab"><thead><tr><th>Évaluation</th><th>Durée</th><th>Tentatives</th><th>Note retenue</th><th>État</th><th></th></tr></thead><tbody>' +
+        lignes.map(function (e) { return ligneAcad(e, p, ec); }).join("") + '</tbody></table></div><p class="petit doux">' +
+        (p.prologue ? "Le prologue est à lui seul sa partie : sa fiche vaut 100 % de la note." : "Note de la partie = examen 40 % + moyenne des chapitres 60 %. L'examen s'ouvre quand tous les chapitres de la partie sont clos.") +
+        " Note de la partie : <strong>" + pc(bp.note) + "</strong>" + (bp.close ? " (partie close)" : " (provisoire)") + ".</p>";
+    }).join("");
+  }
+  function brancherClore() {
+    Array.prototype.forEach.call(document.querySelectorAll("[data-clore]"), function (bt) {
+      bt.onclick = async function () {
+        var ev = evParId[bt.getAttribute("data-clore")]; if (!ev) return;
+        var ex = ev.type === "examen";
+        if (!confirm((ex ? "Clore l'examen de la partie ?" : "Clore ce chapitre ?") + "\n\n" + ev.titre + "\nNote retenue : " + pc(noteRetenue(ev.id)) + ".\n\n" +
+          "Ce choix est définitif : vous ne pourrez plus faire de tentative. " + (ex ? "La partie sera close et son attestation calculée." : "La correction deviendra consultable une fois.") + "\n\nClore ?")) return;
+        S.clos = S.clos || {}; S.clos[ev.id] = maintenant(); await sauver(); vueAccueil();
+      };
+    });
+  }
+
+  // Copie d'une fiche ou d'un examen : la note seule, jamais la correction pendant les tentatives
+  function vueCopieAcad(s) {
+    var ev = evParId[s.eval] || { titre: s.eval }, close = evParId[s.eval] && estClose(ev), reste_ = ev.tentatives - sessionsDe(s.eval).length;
+    var h = '<p class="doux">' + esc(ev.titre) + " · tentative " + s.tentative + " sur " + (ev.tentatives || 3) + "</p><h1>Ma copie</h1>" +
+      '<div class="carte"><p>' + etiquetteStatut(s) + " Commencée le " + dateFr(s.debut) + (s.fin ? ", close le " + dateFr(s.fin) : "") + ". " + nbReponses(s) + " / " + nbAttendues(s) + " réponses.</p>" +
+      (s.statut === "remise" ? "<p>Note de cette tentative : <strong>" + pc(s.score) + "</strong>. Note retenue : <strong>" + pc(noteRetenue(s.eval)) + "</strong>.</p>" :
+        "<p>Le délai est échu sans que la tentative soit terminée. Elle compte pour 0 et figure dans votre historique.</p>") +
+      "<p>" + (close ? "Cette évaluation est close. Sa correction se consulte une seule fois depuis « Mes évaluations »." :
+        "Pendant les tentatives, seule la note s'affiche. Il vous reste " + Math.max(0, reste_) + " tentative" + (reste_ > 1 ? "s" : "") +
+        ". La correction deviendra consultable une fois " + (s.type === "examen" ? "l'examen clos." : "le chapitre clos.")) + "</p>" +
+      '<div class="actions"><a class="btn" href="#/accueil">Mes évaluations</a><a class="btn second" href="#/progression">Ma progression</a></div></div>';
+    cadre("accueil", h);
+  }
+
+  // Correction : une seule consultation, évaluation close, jamais pendant un examen de partie
+  async function vueCorrection(evId) {
+    var ev = evParId[evId];
+    if (!ACAD || !ev || ev.type === "lab") return vueAccueil();
+    var deja = (S.corrections || {})[evId];
+    var motif = !estClose(ev) ? "La correction n'est visible qu'une fois " + (ev.type === "examen" ? "l'examen clos." : "le chapitre clos.") :
+      examenEnCours() ? "La correction ne peut pas s'ouvrir pendant un examen de partie. Terminez d'abord votre examen." :
+      deja && CORR_OUVERTE !== evId ? "Vous avez consulté cette correction le " + dateFr(deja) + ". Elle ne se consulte qu'une fois." : null;
+    if (motif) return cadre("accueil", '<h1>Correction</h1><p class="message avert">' + esc(motif) + '</p><div class="actions"><a class="btn" href="#/accueil">Retour</a></div>');
+    if (!deja) {
+      if (!confirm("Regarder la correction de « " + ev.titre + " » ?\n\nElle ne se consulte qu'une seule fois : une fois cette page quittée ou fermée, vous ne pourrez plus y revenir.\n\nOuvrir ?")) return (location.hash = "#/accueil");
+      S.corrections = S.corrections || {}; S.corrections[evId] = maintenant(); CORR_OUVERTE = evId; await sauver();
+    }
+    var h = '<p class="doux">' + esc(ev.titre) + '</p><h1>Correction</h1><p class="message avert">Consultation unique : en quittant cette page, vous ne pourrez plus la rouvrir. Prenez vos notes maintenant.</p>';
+    var fin = finies(evId);
+    for (var t = 0; t < fin.length; t++) {
+      var s = fin[t];
+      h += "<h2>Tentative " + s.tentative + " · " + (s.statut === "remise" ? pc(s.score) : "abandonnée (0 %)") + "</h2>";
+      if (!s.questions) continue;
+      for (var j = 0; j < s.questions.length; j++) {
+        var qq = qParId[s.questions[j]], rr = s.reponses[s.questions[j]];
+        if (!qq) continue;
+        var cc = (await corrige(qq)) || {}, juste = estJuste(qq, rr, cc.r);
+        h += blocQuestion(s.questions[j], j, rr, true, qq.type === "qcm" ? await ordreOptions(s, qq.id, qq.options.length) : null)
+          .replace(/<\/div>$/, '<p style="margin:8px 0 0"><span class="etiquette ' + (juste ? "ok" : "ko") + '">' + (juste ? "juste" : "à revoir") + "</span> " +
+            (juste || cc.r == null ? "" : "Réponse attendue : <strong>" + esc(bonneReponse(qq, cc.r)) + "</strong>. ") + (cc.e ? esc(cc.e) : "") + "</p></div>");
+      }
+    }
+    if (!fin.length) h += '<p class="doux">Aucune tentative terminée.</p>';
+    h += '<div class="actions"><a class="btn" href="#/accueil">J\'ai terminé, revenir à mes évaluations</a></div>';
+    cadre("accueil", h);
+  }
+
+  // Explication du calcul (Ma progression, relevé et mode d'emploi)
+  function explicationCalcul() {
+    var p = bilanSemestre().poids;
+    return '<div class="carte"><h3 style="margin-top:0">Comment votre note est calculée</h3><ol style="margin:0 0 0 18px;padding:0">' +
+      "<li>Chaque fiche de chapitre et chaque examen de partie se passe " + (ACAD.tentatives || 3) + " fois au plus. La meilleure tentative est retenue. Une tentative abandonnée vaut 0.</li>" +
+      "<li>Note d'une partie = 40 % de l'examen de la partie + 60 % de la moyenne de ses chapitres. Le prologue n'a pas d'examen et sa fiche vaut toute sa partie.</li>" +
+      "<li>Note des ateliers questions-réponses = moyenne des parties, chacune pondérée par son nombre de chapitres.</li>" +
+      "<li>Note du semestre = " + (p[0] ? "labs " + Math.round(p[0] * 100) + " % + " : "") + "ateliers " + Math.round(p[1] * 100) + " % + examen final en salle " + Math.round(p[2] * 100) + " %. " +
+      (p[0] ? "Les labs et l'examen en salle sont notés par votre enseignant." : "L'examen en salle est noté par votre enseignant.") + "</li>" +
+      "<li>Tout se calcule en pourcentage. La conversion sur 20 n'intervient que sur le relevé de notes, avec 60 % = 10/20 et 100 % = 20/20, soit note sur 20 = (pourcentage − 20) / 4. En dessous de 20 %, la note est ramenée à 0.</li>" +
+      "</ol></div>";
+  }
+  function introAcad() {
+    return '<p class="petit doux">Chaque évaluation est minutée et se passe ' + (ACAD.tentatives || 3) + " fois au plus. La meilleure tentative est retenue et une tentative abandonnée vaut 0. " +
+      "Pendant les tentatives, seule la note s'affiche. Un chapitre se clôt après sa dernière tentative ou par le bouton « Clore le chapitre » ; sa correction se consulte alors une seule fois. " +
+      "L'examen d'une partie s'ouvre quand tous ses chapitres sont clos." + (labsFC() ? " Les labs se remettent à votre enseignant depuis « Mes labs à remettre »." : "") +
+      ' Le détail du calcul figure dans <a href="#/progression">Ma progression</a>.</p>';
+  }
+  function carteAttAcad() {
+    return '<div class="carte"><p style="margin:0">Une attestation est remise pour chaque partie, à sa clôture (examen de la partie clos, ou fiche du prologue close), si la note de la partie atteint <strong>' + SEUIL_ACAD +
+      " %</strong>. Son niveau suit celui des badges : Acquis (" + SEUIL_ACAD + " à 70 %), Validé (70 à 85 %), Maîtrise (85 à 95 %), Excellence (95 à 100 %). Elle est signée par l'enseignant et porte un QR code.</p></div>";
+  }
+  function enseignantPourFormateur(h) {
+    return h.replace(/du formateur/g, "de l'enseignant").replace(/au formateur/g, "à l'enseignant").replace(/le formateur/g, "l'enseignant").replace(/Le formateur/g, "L'enseignant").replace(/formateur/g, "enseignant");
+  }
+  // Corrigé chiffré (cours académiques) : chaque question porte x = { g, iv, ct }, réponse et explication chiffrées
+  // (AES-GCM) avec la clé du groupe g (« p » prologue, « c » chapitres). Les clés ne sont pas dans le paquet publié :
+  // chaque compte inscrit les reçoit dans identifiants.js (champ kc), chiffrées avec la clé tirée de son mot de passe.
+  // Le compte de démonstration ne reçoit que la clé du prologue. Rien n'est gardé en clair : chaque question est
+  // déchiffrée au moment de la noter ou de montrer sa correction, puis oubliée.
+  var CLES_CORR = null;
+  async function clesCorrige() {
+    if (CLES_CORR) return CLES_CORR;
+    CLES_CORR = {};
+    var cpt = I && I.comptes && I.comptes[U.id];
+    if (!cpt || !cpt.kc) return CLES_CORR;
+    try {
+      var o = await K.dechiffrer(CLES.aes, cpt.kc);
+      for (var g in o) {
+        var b = atob(o[g]), u8 = new Uint8Array(b.length);
+        for (var i = 0; i < b.length; i++) u8[i] = b.charCodeAt(i);
+        CLES_CORR[g] = await crypto.subtle.importKey("raw", u8, "AES-GCM", false, ["decrypt"]);
+      }
+    } catch (e) { CLES_CORR = {}; }
+    return CLES_CORR;
+  }
+  async function corrige(q) {
+    if (q.r != null) return { r: q.r, e: q.expl };
+    if (!q.x || !q.x.g) return null;
+    var k = (await clesCorrige())[q.x.g]; if (!k) return null;
+    try { var o = await K.dechiffrer(k, q.x); return { r: o.r, e: o.e }; } catch (e) { return null; }
+  }
+  function corrigeDisponible(ev) {   // le compte de démonstration n'a la clé que du prologue
+    return !DEMO || ev.type === "lab" || (ev.type === "fiche" && !/^C\d+/.test(ev.ch));
+  }
+
+  // Ma progression (cours académiques)
+  function vueProgressionAcad() {
+    var Sm = bilanSemestre(), A = Sm.A, fin = S.sessions.filter(function (x) { return x.statut !== "en_cours"; });
+    var notees = fin.filter(function (x) { return x.score != null; });
+    var closes = A.parties.filter(function (b) { return b.close; }).length;
+    var chClos = 0, chTot = 0; A.parties.forEach(function (b) { b.chap.forEach(function (c) { chTot++; if (c.close) chClos++; }); });
+    var tuile = function (v, l) { return '<div class="carte" style="flex:1 1 150px;margin:0;text-align:center"><div style="font-size:26px;font-weight:700">' + v + '</div><div class="petit doux">' + l + "</div></div>"; };
+    var h = "<h1>Ma progression</h1><p class=\"doux\">" + esc(U.prenom + " " + U.nom) + (I && I.periode ? " · " + esc(I.periode.annee + " · " + I.periode.semestre) : "") + " · seuil de réussite " + SEUIL_ACAD + " %</p>" +
+      '<div style="display:flex;flex-wrap:wrap;gap:12px;margin:12px 0">' + tuile(chClos + " / " + chTot, "chapitres clos") + tuile(closes + " / " + A.parties.length, "parties closes") +
+      tuile(pc(A.pct), "ateliers questions-réponses") + tuile(n20(vers20(A.pct)), "ateliers sur 20") + "</div>";
+    if (notees.length) h += '<h2>Évolution des scores</h2><div class="carte">' + courbe(notees.slice(-40).map(function (x) { return x.score; })) +
+      '<p class="petit doux">Vos ' + Math.min(40, notees.length) + " dernières tentatives notées. La ligne pointillée marque le seuil de " + SEUIL_ACAD + " %.</p></div>";
+    h += '<h2>Par partie</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Partie et chapitres</th><th>Note retenue</th><th>Tentatives</th><th>État</th></tr>' +
+      A.parties.map(function (b) {
+        var p = b.p, calc = p.prologue ? "fiche 100 %" : "0,4 × " + pc(b.examen || 0) + " + 0,6 × " + pc(b.moyChap);
+        var t = '<tr><td colspan="4" style="background:var(--fond2,#eef2f7)"><strong>' + (p.prologue ? esc(p.titre) : "Partie " + p.num + " · " + esc(p.titre)) + "</strong> · note de la partie <strong>" + pc(b.note) +
+          '</strong> <span class="petit doux">(' + calc + ", coefficient " + b.nb + ")" + (b.close ? "" : ", provisoire") + "</span></td></tr>";
+        b.chap.forEach(function (c) {
+          t += "<tr><td>" + esc(nomModule(c.ch)) + "</td><td>" + pc(c.note) + "</td><td>" + sessionsDe(c.ev.id).length + " / " + c.ev.tentatives + "</td><td>" +
+            (c.close ? '<span class="etiquette ok">clos</span>' : c.note != null ? '<span class="etiquette avert">ouvert</span>' : '<span class="doux petit">non commencé</span>') + "</td></tr>";
+        });
+        if (p.examen) t += "<tr><td><em>" + esc(p.examen.titre) + "</em></td><td>" + pc(b.examen) + "</td><td>" + sessionsDe(p.examen.id).length + " / " + p.examen.tentatives + "</td><td>" +
+          (estClose(p.examen) ? '<span class="etiquette ok">clos</span>' : examOuvert(p) ? '<span class="etiquette avert">ouvert</span>' : '<span class="doux petit">verrouillé</span>') + "</td></tr>";
+        return t;
+      }).join("") + "</table></div>";
+    h += '<h2>Note du semestre</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Composante</th><th>Poids</th><th>Pourcentage</th><th>Sur 20</th></tr>' +
+      (Sm.labs.length ? "<tr><td>Labs (notés par l'enseignant, " + Sm.recus + " / " + Sm.labs.length + " reçus)</td><td>" + Math.round(Sm.poids[0] * 100) + " %</td><td>" + pc(Sm.labsPct) + "</td><td>" + n20(Sm.l20) + "</td></tr>" : "") +
+      "<tr><td>Ateliers questions-réponses</td><td>" + Math.round(Sm.poids[1] * 100) + " %</td><td>" + pc(A.pct) + "</td><td>" + n20(Sm.a20) + "</td></tr>" +
+      "<tr><td>Examen final en salle</td><td>" + Math.round(Sm.poids[2] * 100) + " %</td><td></td><td>" + (Sm.salle == null ? '<span class="doux petit">en attente</span>' : n20(Sm.salle)) + "</td></tr>" +
+      "<tr><td><strong>Note du semestre</strong></td><td>100 %</td><td></td><td><strong>" + n20(Sm.sem) + "</strong>" + (Sm.provisoire ? ' <span class="etiquette avert">provisoire</span>' : "") + "</td></tr></table>" +
+      '<p class="petit doux">Le relevé reste provisoire tant que toutes les parties ne sont pas closes, que les notes de labs et celle de l\'examen en salle ne sont pas arrivées. Elles arrivent avec le fichier de correction de votre enseignant (« Mes labs à remettre »).</p></div>';
+    h += explicationCalcul();
+    h += '<h2>Historique de toutes les tentatives</h2><div class="carte" style="overflow-x:auto"><table class="tab"><tr><th>Date</th><th>Évaluation</th><th>Tentative</th><th>Durée</th><th>Note</th><th>État</th></tr>' +
+      (fin.length ? fin.slice().reverse().map(function (x) {
+        var ev = evParId[x.eval] || { titre: x.eval }, min = x.fin ? Math.max(1, Math.round((Date.parse(x.fin) - Date.parse(x.debut)) / 60000)) : null;
+        return "<tr><td>" + dateFr(x.fin || x.debut) + "</td><td>" + esc(ev.titre) + "</td><td>" + x.tentative + "</td><td>" + (min ? min + " min" : "–") + "</td><td>" +
+          (x.score != null ? "<strong>" + x.score + " %</strong>" : x.type === "lab" && noteFormateur(x.eval, x.tentative) != null ? "<strong>" + sur20(noteFormateur(x.eval, x.tentative)) + "</strong>" : x.statut === "abandonnee" && x.type !== "lab" ? "0 %" : "–") +
+          "</td><td>" + etiquetteStatut(x) + "</td></tr>";
+      }).join("") : '<tr><td colspan="6" class="doux">Aucune tentative pour l\'instant.</td></tr>') + "</table></div>";
+    cadre("progression", h);
+  }
+
+  // Relevé de notes semestriel (une matière par semestre), téléchargeable en PDF
+  async function vueReleveAcad() {
+    var Sm = bilanSemestre(), A = Sm.A, per = I && I.periode ? I.periode.annee + " · " + I.periode.semestre : String(new Date().getFullYear());
+    var resume = { cours: C.code, periode: per, matricule: U.matricule, nom: U.prenom + " " + U.nom, ateliers: A.pct, labs: Sm.labsPct, salle: Sm.salle, semestre: Sm.sem, provisoire: Sm.provisoire,
+                   parties: A.parties.map(function (b) { return [b.p.id, b.note]; }) };
+    var emp = (await K.sha256hex(JSON.stringify(resume))).slice(0, 16).toUpperCase();
+    var qrTxt = "NDAP SUKULU " + C.sigle + " · relevé " + per + " · " + U.matricule + " · semestre " + n20(Sm.sem) + (Sm.provisoire ? " (provisoire)" : "") + " · empreinte " + emp;
+    var qr = window.qrcode ? (function () { var q = window.qrcode(0, "M"); q.addData(qrTxt, "Byte"); q.make(); return q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); })() : "";
+    var dt = function (t) { return new Date(t).toLocaleDateString("fr-FR"); };
+    var h = '<style id="style-rel">' + STYLE_REL + "</style>" +
+      '<div class="rel-outils"><button class="btn" id="rel-pdf" type="button">Télécharger en PDF</button><a class="btn second" href="#/progression">Ma progression</a></div>' +
+      '<div class="rel"><div class="rel-haut">' + (C.logo_pied ? '<img src="img/' + esc(C.logo_pied) + '" alt="">' : "") +
+      "<div><p>" + esc((C.pied || "").split(" · ").slice(2, 4).join(" · ")) + "</p><h1>RELEVÉ DE NOTES SEMESTRIEL" + (Sm.provisoire ? " (PROVISOIRE)" : "") + "</h1><h2>" + esc(C.titre) + " · UE " + esc(C.code) + " · " + esc(per) + "</h2></div>" +
+      '<img class="rel-my" src="img/logo-maletyon.png" alt=""></div>' +
+      '<div class="rel-id"><div><b>' + esc(U.prenom + " " + U.nom) + "</b><br>Matricule " + esc(U.matricule) + '</div><div style="text-align:right">Édité le ' + dt(Date.now()) +
+      "<br>Seuil de réussite : " + SEUIL_ACAD + " % (10/20)</div></div>" +
+      "<h3>Ateliers questions-réponses</h3><table><tr><th>Partie</th><th>Moyenne des chapitres</th><th>Examen de la partie</th><th>Note de la partie</th><th>Coefficient</th><th>Sur 20</th></tr>" +
+      A.parties.map(function (b) {
+        return "<tr><td>" + esc(b.p.prologue ? b.p.titre : "Partie " + b.p.num + " · " + b.p.titre) + (b.close ? "" : " <i>(en cours)</i>") + '</td><td class="n">' + pc(b.moyChap) + '</td><td class="n">' +
+          (b.p.prologue ? "sans examen" : pc(b.examen)) + '</td><td class="n"><b>' + pc(b.note) + '</b></td><td class="n">' + b.nb + '</td><td class="n">' + n20(vers20(b.note)) + "</td></tr>";
+      }).join("") + '<tr><td><b>Ateliers (moyenne pondérée)</b></td><td colspan="2"></td><td class="n"><b>' + pc(A.pct) + '</b></td><td class="n">' + A.nb + '</td><td class="n"><b>' + n20(Sm.a20) + "</b></td></tr></table>" +
+      "<h3>Note du semestre</h3><table><tr><th>Composante</th><th>Poids</th><th>Sur 20</th></tr>" +
+      (Sm.labs.length ? "<tr><td>Labs (" + Sm.recus + " / " + Sm.labs.length + " notés)</td><td class=\"n\">" + Math.round(Sm.poids[0] * 100) + ' %</td><td class="n">' + n20(Sm.l20) + "</td></tr>" : "") +
+      '<tr><td>Ateliers questions-réponses</td><td class="n">' + Math.round(Sm.poids[1] * 100) + ' %</td><td class="n">' + n20(Sm.a20) + "</td></tr>" +
+      '<tr><td>Examen final en salle</td><td class="n">' + Math.round(Sm.poids[2] * 100) + ' %</td><td class="n">' + (Sm.salle == null ? "en attente" : n20(Sm.salle)) + "</td></tr>" +
+      '<tr><td><b>Note du semestre</b></td><td class="n">100 %</td><td class="n"><b>' + n20(Sm.sem) + "</b></td></tr></table>" +
+      '<p style="font-size:9pt;margin:0">Meilleure de ' + (ACAD.tentatives || 3) + " tentatives retenue, abandon compté 0. Partie = examen 40 % + chapitres 60 %. Ateliers = parties pondérées par leur nombre de chapitres. " +
+      "Calculs en pourcentage, conversion sur 20 au seul relevé : (pourcentage − 20) / 4, bornée entre 0 et 20." + (Sm.provisoire ? " Relevé provisoire : des parties restent ouvertes ou des notes de l'enseignant ne sont pas encore arrivées." : "") + "</p>" +
+      "<h3>Détail par chapitre</h3><table><tr><th>Chapitre</th><th>Tentatives</th><th>Note retenue</th></tr>" +
+      A.parties.map(function (b) { return b.chap.map(function (c) { return "<tr><td>" + esc(nomModule(c.ch)) + '</td><td class="n">' + sessionsDe(c.ev.id).length + " / " + c.ev.tentatives + '</td><td class="n">' + pc(c.note) + "</td></tr>"; }).join(""); }).join("") + "</table>" +
+      '<div class="rel-sig"><div><b>L\'enseignant</b>' + (ACAD.signature ? '<img src="' + esc(ACAD.signature) + '" alt="" style="height:18mm;display:block;margin:1mm auto">' : '<div style="height:18mm"></div>') +
+      "<span>" + esc(ACAD.enseignant || "") + "</span></div></div>" +
+      '<div class="rel-bas">' + qr + "<div>Relevé édité par la salle de classe NDAP SUKULU à partir des tentatives enregistrées sur l'appareil du titulaire et des notes transmises par l'enseignant. " +
+      "Le QR code reprend le matricule, la période, la note du semestre et une empreinte du relevé (" + emp + ").</div></div></div>";
+    cadre("resultats", h);
+    document.body.classList.add("mode-rel");
+    $("rel-pdf").onclick = function () { window.print(); };
+  }
+
+  // Attestations : une par partie, remise à la clôture de la partie (fin des essais), niveaux alignés sur les badges
+  function modulesAcad() {
+    var an = I && I.periode ? I.periode.annee : String(new Date().getFullYear());
+    return PARTIES.map(function (p) {
+      var b = bilanPartie(p), num = p.num, m = { num: num, cle: p.id, titre: p.titre, prologue: p.prologue, total: p.fiches.length + (p.examen ? 1 : 0),
+        remis: b.chap.filter(function (c) { return c.note != null; }).length + (b.examen != null ? 1 : 0), complet: b.close, pct: Math.round(b.note * 100) / 100, acad: true };
+      var niv = niveauAcad(b.note);
+      if (b.close && niv) {
+        var date = null; [p.examen || p.fiches[0]].concat(p.fiches).forEach(function (e) { finies(e.id).forEach(function (x) { if (!date || x.fin > date) date = x.fin; }); var c = (S.clos || {})[e.id]; if (c && (!date || c > date)) date = c; });
+        var numero = C.sigle + "/" + p.id + "/" + String(an).replace(/\D/g, "").slice(0, 8) + "/" + String(U.matricule).toUpperCase();
+        var txt = "NDAP SUKULU " + C.sigle + " · attestation " + numero + " · " + (U.prenom + " " + U.nom).trim() + " · " + (p.prologue ? p.titre : "partie " + num + " « " + p.titre + " »") + " · " + pc(b.note) + " · " + niv;
+        m.attestation = { module: num, partie: true, prologue: p.prologue, titre: p.titre, nom: U.nom, prenom: U.prenom, note: String(Math.round(b.note * 100) / 100).replace(".", ","), niveau: niv,
+          fiches: p.fiches.length, labs: 0, date: (date || maintenant()).slice(0, 10), numero: numero, annee: I && I.periode ? I.periode.annee + " · " + I.periode.semestre : an,
+          chapitres: p.chs.map(function (ch) { return (chapParId[ch] || {}).titre || ch; }),
+          contexte: { titre: C.titre, sigle: C.sigle, pied: C.pied, seuil: SEUIL_ACAD, lien: txt, qualite: "L'enseignant",
+            signataires: [{ qualite: "L'enseignant", nom: ACAD.enseignant || "", image: ACAD.signature || null }],
+            texte_bas: "Elle est calculée par la salle de classe à la clôture de la partie, à partir des tentatives enregistrées : meilleure de " + (ACAD.tentatives || 3) +
+              " tentatives, partie = examen 40 % + chapitres 60 %. Elle atteste un résultat de contrôle continu et n'est pas un relevé de notes officiel. Le code ci-contre reprend son contenu." } };
+      }
+      return m;
+    });
+  }
+
   // ------------------------------------------------------------ gabarit
   function cadre(actif, html) {
     var liens = [["accueil", "Mes évaluations"]].concat(FC ? [["progression", "Ma progression"]] : []).concat(FC ? (RELEVE_FC ? [["resultats", "Mon relevé de notes"]] : []).concat(labsFC() ? [["remises", "Mes labs à remettre"]] : []) : [["remises", "Mes remises"], ["resultats", "Mon relevé de notes"]])
@@ -352,7 +685,7 @@
     }).join("") + '<a href="#/deconnexion" title="' + esc(U.prenom + " " + U.nom + " · " + U.matricule) + '">Se déconnecter</a>';
     if (ATT) ATT.quitter();
     document.body.classList.remove("mode-rel");
-    main.innerHTML = (DEMO ? bandeauDemo() : "") + html;
+    main.innerHTML = (DEMO ? bandeauDemo() : "") + (ACAD ? enseignantPourFormateur(html) : html);
     window.scrollTo(0, 0);
   }
   function bandeauDemo() {
@@ -365,7 +698,7 @@
       "par votre nom, votre établissement et votre matricule.</p>" +
       '<div class="actions"><a class="btn" href="' + esc(K.lienInscription(C)) + '">Demander mon inscription</a></div></div>';
   }
-  function epuise(e, ss) { return !DEMO && !FC && ss.length >= e.tentatives; }
+  function epuise(e, ss) { if (ACAD) return ss.length >= e.tentatives || (e.type !== "lab" && estClose(e)); return !DEMO && !FC && ss.length >= e.tentatives; }
   function etiquetteStatut(s) {
     if (s.statut === "remise") return '<span class="etiquette ok">remise' + (s.motif === "temps" ? " (temps écoulé)" : "") + "</span>";
     if (s.statut === "abandonnee") return '<span class="etiquette ko">abandonnée, non remise</span>';
@@ -392,14 +725,14 @@
     var aExporter = S.sessions.filter(function (s) { return s.statut !== "en_cours" && !s.exporte && (!FC || s.type === "lab"); }).length;
     if (aExporter && !DEMO && FC) h += '<p class="message avert">' + aExporter + ' lab(s) terminé(s) pas encore exporté(s). <a href="#/remises">Exporter le fichier à remettre au formateur</a>.</p>';
     if (aExporter && !DEMO && !FC) h += '<p class="message avert">' + aExporter + ' session(s) terminée(s) pas encore exportée(s). <a href="#/remises">Exporter mon fichier de synthèse</a>.</p>';
-    h += FC ? '<p class="petit doux">Chaque évaluation est minutée. Les tentatives sont illimitées : chacune est enregistrée dans « Ma progression », avec son score. ' +
+    h += ACAD ? introAcad() : FC ? '<p class="petit doux">Chaque évaluation est minutée. Les tentatives sont illimitées : chacune est enregistrée dans « Ma progression », avec son score. ' +
       (FC.periode === "trimestre" ? "Pour chaque trimestre, votre meilleure tentative est retenue. " : "Votre meilleure tentative est retenue. ") +
       "La correction s'affiche dès la fin de chaque fiche et votre tableau de bord se met à jour aussitôt. Rien n'est à remettre. " +
       "Un module est atteint quand la moyenne de ses fiches atteint " + SEUIL_FC + " %." + (labsFC() ? " Les labs se remettent au formateur depuis « Mes labs à remettre » : sa note s'affiche dans « Ma progression » dès que vous importez sa correction." : "") + "</p>" : DEMO ? '<p class="petit doux">Chaque évaluation est minutée ; le compte de démonstration a des tentatives illimitées. ' +
       "La note ne s'affiche pas : les corrigés restent chez l'enseignant, qui ne corrige que les étudiants inscrits.</p>" :
       '<p class="petit doux">Chaque évaluation est minutée et compte un nombre limité de tentatives. ' +
       "Votre note ne s'affiche pas ici : votre enseignant corrige les fichiers de synthèse. Dès que sa correction arrive, vos notes apparaissent dans « Mon relevé de notes », avec vos badges et vos attestations.</p>";
-    ["fiche", "lab"].forEach(function (type) {
+    if (ACAD) h += tableauAcad(ec); else ["fiche", "lab"].forEach(function (type) {
       var liste = EVALS.filter(function (e) { return e.type === type; });
       if (!liste.length) return;
       h += "<h2>" + (type === "fiche" ? "Fiches de questions" : "Labs") + '</h2><div style="overflow-x:auto"><table class="tab"><thead><tr><th>Évaluation</th><th>Durée</th><th>Tentatives</th><th>Dernier état</th><th></th></tr></thead><tbody>' +
@@ -423,6 +756,7 @@
       h += '<h2>Le cours</h2><div class="carte"><div class="actions" style="margin-top:0"><a class="btn" href="' + esc(C.pdf) + '" target="_blank">Ouvrir ' + esc(lib) + ' (PDF)</a>' +
         '<a class="btn second" href="' + esc(C.pdf) + '" download>Télécharger ' + esc(lib) + ' (PDF)</a></div></div>'; }
     cadre("accueil", h);
+    if (ACAD) brancherClore();
   }
 
   // ------------------------------------------------------------ démarrer une tentative
@@ -434,15 +768,18 @@
     if (ec) return (location.hash = "#/session/" + ec.sid);
     var ss = sessionsDe(evId);
     if (epuise(ev, ss)) { alert("Vous avez utilisé vos " + ev.tentatives + " tentatives pour cette évaluation."); return (location.hash = "#/accueil"); }
+    if (ACAD && !corrigeDisponible(ev)) { alert("Compte de démonstration : seul le prologue est noté. Les chapitres et les examens sont réservés aux étudiants inscrits."); return (location.hash = "#/accueil"); }
+    if (ACAD && ev.type === "examen" && !examOuvert(partieDe(ev))) { alert("L'examen de la partie s'ouvre quand tous ses chapitres sont clos."); return (location.hash = "#/accueil"); }
     var n = ss.length + 1;
-    if (!confirm(ev.titre + "\n\nTentative " + n + (DEMO || FC ? "" : " sur " + ev.tentatives) + ", durée " + ev.duree + " minutes.\n\n" +
+    if (!confirm(ev.titre + "\n\nTentative " + n + (ACAD || !(DEMO || FC) ? " sur " + ev.tentatives : "") + ", durée " + ev.duree + " minutes.\n\n" +
       "La minuterie démarre maintenant et ne s'arrête pas, même si vous quittez l'application. " +
-      (FC ? "Les tentatives sont illimitées et chacune est enregistrée dans Ma progression." : "Cette tentative sera décomptée même si vous quittez sans enregistrer.") + "\n\nCommencer ?")) return (location.hash = "#/accueil");
+      (ACAD ? "La meilleure de vos tentatives est retenue. Une tentative commencée puis abandonnée compte pour 0." : FC ? "Les tentatives sont illimitées et chacune est enregistrée dans Ma progression." : "Cette tentative sera décomptée même si vous quittez sans enregistrer.") + "\n\nCommencer ?")) return (location.hash = "#/accueil");
     var debut = new Date();
     var s = { sid: K.b64(crypto.getRandomValues(new Uint8Array(9))).replace(/[+/=]/g, ""), eval: ev.id, type: ev.type, ch: ev.ch,
               tentative: n, duree: ev.duree, debut: debut.toISOString(), echeance: new Date(debut.getTime() + ev.duree * 60000).toISOString(),
               fin: null, statut: "en_cours", motif: null, reponses: {}, journal: [] };
-    if (ev.type === "fiche") s.questions = await tirer(ev, n);
+    if (ACAD) s.acad = true;
+    if (ev.type === "fiche" || ev.type === "examen") s.questions = await tirer(ev, n);
     journal(s, "début");
     S.sessions.push(s);
     await sauver();
@@ -484,7 +821,7 @@
   function nbReponses(s) {
     return Object.keys(s.reponses).filter(function (k) { return String(s.reponses[k]).trim() !== ""; }).length;
   }
-  function nbAttendues(s) { return s.type === "fiche" ? s.questions.length : (labParId[s.eval] ? labParId[s.eval].controles.length : 0); }
+  function nbAttendues(s) { return s.questions ? s.questions.length : (labParId[s.eval] ? labParId[s.eval].controles.length : 0); }
 
   async function vueSession(sid) {
     var s = S.sessions.filter(function (x) { return x.sid === sid; })[0];
@@ -496,7 +833,7 @@
     var lecture = false, h = '<div class="bandeau-fiche"><span><strong>' + esc(ev.titre) + "</strong> · tentative " + s.tentative +
       '</span><span>Temps restant : <span class="chrono" id="chrono"></span></span><span id="compte"></span></div>';
     h += '<form id="copie" onsubmit="return false">';
-    if (s.type === "fiche") {
+    if (s.questions) {
       for (var i = 0; i < s.questions.length; i++) {
         var q = qParId[s.questions[i]];
         h += blocQuestion(s.questions[i], i, s.reponses[s.questions[i]], lecture, q && q.type === "qcm" ? await ordreOptions(s, q.id, q.options.length) : null);
@@ -564,6 +901,9 @@
     ACTIVE = null;
     await sauver();
     if (motif === "temps") alert("Temps écoulé : votre copie a été enregistrée et remise automatiquement.");
+    if (ACAD && s.questions && evParId[s.eval] && finies(s.eval).length >= evParId[s.eval].tentatives)
+      fenetre(s.type === "examen" ? "Examen clos" : "Chapitre clos", "<p>Vous avez utilisé votre dernière tentative. " + (s.type === "examen" ? "L'examen et sa partie sont clos." : "Le chapitre est clos.") +
+        " Note retenue : <strong>" + pc(noteRetenue(s.eval)) + "</strong>.</p><p>La correction se consulte une seule fois depuis « Mes évaluations », bouton « Regarder la correction ».</p>");
     if (FC && statut === "remise" && FC.alerte_seuil && s.score != null) {
       var me = moduleEtat(s.ch, periode());
       if (me.valide && !avant) fenetre("Note minimale atteinte",
@@ -578,6 +918,7 @@
 
   // ------------------------------------------------------------ copie verrouillée (lecture et export)
   async function vueCopie(s) {
+    if (ACAD && s.questions) return vueCopieAcad(s);
     var ev = evParId[s.eval] || { titre: s.eval };
     var h = '<p class="doux">' + esc(ev.titre) + " · tentative " + s.tentative + "</p><h1>Ma copie</h1>";
     h += '<div class="carte"><p>' + etiquetteStatut(s) + " Commencée le " + dateFr(s.debut) + (s.fin ? ", close le " + dateFr(s.fin) : "") + ". " +
@@ -596,10 +937,10 @@
       for (var j = 0; j < s.questions.length; j++) {
         var qq = qParId[s.questions[j]], rr = s.reponses[s.questions[j]];
         if (!qq) continue;
-        var juste = estJuste(qq, rr);
+        var cc = (await corrige(qq)) || {}, juste = estJuste(qq, rr, cc.r);
         h += blocQuestion(s.questions[j], j, rr, true, qq.type === "qcm" ? await ordreOptions(s, qq.id, qq.options.length) : null)
           .replace(/<\/div>$/, '<p style="margin:8px 0 0"><span class="etiquette ' + (juste ? "ok" : "ko") + '">' + (juste ? "juste" : "à revoir") + "</span> " +
-            (juste ? "" : "Réponse attendue : <strong>" + esc(bonneReponse(qq)) + "</strong>. ") + (qq.expl ? esc(qq.expl) : "") + "</p></div>");
+            (juste || cc.r == null ? "" : "Réponse attendue : <strong>" + esc(bonneReponse(qq, cc.r)) + "</strong>. ") + (cc.e ? esc(cc.e) : "") + "</p></div>");
       }
     } else if (s.statut === "remise") {
       h += "<h2>Mes réponses</h2>";
@@ -814,7 +1155,7 @@
   // ------------------------------------------------------------ attestations de module
   // Délivrées et signées par l'enseignant à la publication des résultats. L'étudiant les reçoit avec
   // ses résultats, les accepte, puis les affiche et les imprime. Rien n'est calculé ni signé ici.
-  function modulesResultats() { if (FC) return modulesFC(periode()); var R = S.resultats && S.resultats.contenu; return (R && R.modules) || []; }
+  function modulesResultats() { if (ACAD) return modulesAcad(); if (FC) return modulesFC(periode()); var R = S.resultats && S.resultats.contenu; return (R && R.modules) || []; }
   // Formation continue : attestation calculée sur l'appareil, module atteint pour la période (cours.yaml formation_continue.attestation).
   function modulesFC(per) {
     var A = FC.attestation || {}, chs = [];
@@ -831,13 +1172,14 @@
         m.attestation = { module: num, titre: c.titre, nom: U.nom, prenom: U.prenom, note: me.moyenne, fiches: 1, labs: 0, date: (date || maintenant()).slice(0, 10), numero: numero,
           annee: tri ? libPeriode(per) : an, periode: tri ? libPeriode(per).replace(/ trimestre /, " trim. ") : null, continue_: true, chapitres: [c.titre],
           contexte: { titre: C.titre, sigle: C.sigle, pied: C.pied, seuil: SEUIL_FC, lien: txt, titre_document: A.titre_document, sous_titre: c.titre,
-            bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, qualite: "Le formateur",
+            bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, logos_bandeau: (A.logos_bandeau || []).map(function (f) { return "img/" + f; }), qualite: "Le formateur",
             texte_bas: "Elle est calculée par la salle de classe à partir des tentatives enregistrées, la meilleure " + (tri ? "du trimestre " : "") + "étant retenue. Elle vaut avec les signatures apposées. Le code ci-contre reprend son contenu." } };
       }
       return m;
     });
   }
   function attestationsVisibles() {
+    if (ACAD) return !!(ATT && S);
     if (FC) return !!(ATT && FC.attestation && S);
     if (!ATT || DEMO || !S) return false;
     var R = S.resultats && S.resultats.contenu;
@@ -846,22 +1188,23 @@
   function vueAttestations(imprimer) {
     if (!attestationsVisibles()) return vueAccueil();
     S.attestations = S.attestations || {};
-    var mods = modulesResultats(), R = S.resultats && S.resultats.contenu, seuil = (R && R.seuil_attestation) || 70;
+    var mods = modulesResultats(), R = S.resultats && S.resultats.contenu, seuil = ACAD ? SEUIL_ACAD : (R && R.seuil_attestation) || 70;
     if (imprimer) {
       var m = mods.filter(function (x) { return "M" + x.num + (FC ? "-" + periode() : "") === imprimer && x.attestation && S.attestations[imprimer]; })[0];
       if (!m) return (location.hash = "#/attestations");
       var x = m.attestation.contexte;
       cadre("attestations", '<div class="att-outils"><a class="btn second" href="#/attestations">Retour</a><button class="btn" id="att-imprimer" type="button">Imprimer ou enregistrer en PDF</button>' +
         "<span>A4 paysage, marges « aucune », arrière-plans activés</span></div>" +
-        ATT.html(m.attestation, Object.assign({}, x, { logo: "img/logo-maletyon.png" }, FC ? { signataires: (FC.attestation || {}).signataires || [] } : { signature: R.signature_enseignant || null })));
+        ATT.html(m.attestation, Object.assign({}, x, { logo: "img/logo-maletyon.png" }, ACAD ? { signataires: x.signataires } : FC ? { signataires: (FC.attestation || {}).signataires || [] } : { signature: R.signature_enseignant || null })));
       ATT.entrer();
       $("att-imprimer").onclick = function () { window.print(); };
       return;
     }
-    var acceptees = mods.filter(function (m) { return m.attestation && S.attestations["M" + m.num]; }).length;
+    var acceptees = mods.filter(function (m) { return m.attestation && S.attestations["M" + m.num + (FC ? "-" + periode() : "")]; }).length;
     var PARC = R && R.type_attestation === "parcours";
-    var h = (PARC ? "<h1>Mon certificat de parcours</h1>" : "<h1>Mes attestations</h1>") + '<p class="doux">' + esc(U.nom + " " + U.prenom) + " · " + acceptees + " attestation" + (acceptees > 1 ? "s" : "") + " sur " + mods.length + " modules</p>";
-    if (FC) h += '<div class="carte"><p style="margin:0">Une attestation de module est acquise dès que la meilleure note du module ' + (FC.periode === "trimestre" ? "pour le trimestre en cours (" + esc(libPeriode(periode())) + ") " : "") +
+    var h = (PARC ? "<h1>Mon certificat de parcours</h1>" : "<h1>Mes attestations</h1>") + '<p class="doux">' + esc(U.nom + " " + U.prenom) + " · " + acceptees + " attestation" + (acceptees > 1 ? "s" : "") + " sur " + mods.length + (ACAD ? " parties" : " modules") + "</p>";
+    if (ACAD) h += carteAttAcad();
+    else if (FC) h += '<div class="carte"><p style="margin:0">Une attestation de module est acquise dès que la meilleure note du module ' + (FC.periode === "trimestre" ? "pour le trimestre en cours (" + esc(libPeriode(periode())) + ") " : "") +
       "atteint <strong>" + SEUIL_FC + " %</strong>. Elle est calculée à partir de votre tableau de bord et porte un QR code et les signatures prévues : " +
       esc(((FC.attestation || {}).signataires || []).map(function (g) { return g.qualite.charAt(0).toLowerCase() + g.qualite.slice(1); }).join(", ")) + "." + (FC.periode === "trimestre" ? " Chaque trimestre ouvre une nouvelle attestation." : "") + "</p></div>";
     else if (!R) h += '<p class="message avert">Vos attestations arrivent avec les résultats publiés par votre enseignant. Aucun résultat n\'est encore arrivé.</p>';
@@ -871,13 +1214,13 @@
     h += mods.map(function (m) {
       var a = m.attestation, cle = "M" + m.num + (FC ? "-" + periode() : ""), acc = a && S.attestations[cle];
       var etat = acc ? "accepte" : a ? "obtenu" : "verrou";
-      var c = '<div class="carte att-module" data-module="' + cle + '" data-etat="' + etat + '"><h3 style="margin-top:0">' + (PARC ? "" : "Module " + m.num + " · ") + esc(m.titre) + "</h3>";
-      if (acc) c += '<p><span class="etiquette ok">attestation acceptée</span> N° <strong>' + esc(a.numero) + "</strong> · note du module " + a.note + " % · délivrée le " + esc(ATT.dateLongue(a.date)) + "</p>" +
+      var c = '<div class="carte att-module" data-module="' + cle + '" data-etat="' + etat + '"><h3 style="margin-top:0">' + (PARC || (m.acad && m.prologue) ? "" : (m.acad ? "Partie " : "Module ") + m.num + " · ") + esc(m.titre) + "</h3>";
+      if (acc) c += '<p><span class="etiquette ok">attestation acceptée</span> N° <strong>' + esc(a.numero) + "</strong> · " + (m.acad ? "niveau " + a.niveau + " · note de la partie " : "note du module ") + a.note + " % · délivrée le " + esc(ATT.dateLongue(a.date)) + "</p>" +
         '<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><div class="att-qr-mini" data-lien="' + esc(a.contexte.lien) + '" style="width:96px">' + ATT.qr(a.contexte.lien) + "</div>" +
         '<div class="actions" style="margin:0"><a class="btn petit" href="#/attestations/imprimer/' + cle + '">Afficher et imprimer</a>' + (FC ? "" : '<a class="btn petit second" href="' + esc(a.contexte.lien) + '" target="_blank" rel="noopener">Vérifier en ligne</a>') + "</div></div>";
-      else if (a) c += '<p><span class="etiquette avert">obtenue, à accepter</span> note du module ' + a.note + " %</p>" +
+      else if (a) c += '<p><span class="etiquette avert">obtenue, à accepter</span> ' + (m.acad ? "niveau " + a.niveau + " · note de la partie " : "note du module ") + a.note + " %</p>" +
         '<div class="actions"><button class="btn petit" data-att-accepter="' + cle + '">Accepter cette attestation</button></div>';
-      else c += '<p class="doux" style="margin-bottom:0">' + (!m.total ? "Ce module n'a pas d'évaluation." : m.complet ? "Moyenne de " + m.pct + " %, sous le seuil de " + seuil + " %." :
+      else c += '<p class="doux" style="margin-bottom:0">' + (m.acad ? (m.complet ? "Partie close avec " + pc(m.pct) + ", sous le seuil de " + seuil + " %." : "Partie en cours, note actuelle " + pc(m.pct) + ". L'attestation est remise à la clôture de la partie.") : !m.total ? "Ce module n'a pas d'évaluation." : m.complet ? "Moyenne de " + m.pct + " %, sous le seuil de " + seuil + " %." :
         m.remis + " évaluation" + (m.remis > 1 ? "s" : "") + " remise" + (m.remis > 1 ? "s" : "") + " sur " + m.total + ".") + "</p>";
       return c + "</div>";
     }).join("");
@@ -886,7 +1229,7 @@
       bt.onclick = async function () {
         var cle = bt.getAttribute("data-att-accepter"), m = mods.filter(function (x) { return "M" + x.num + (FC ? "-" + periode() : "") === cle; })[0];
         if (!m || !m.attestation) return;
-        if (!confirm("Accepter l'attestation du module " + m.num + " ?\n\nElle est établie au nom de : " + (m.attestation.nom + " " + (m.attestation.prenom || "")).trim() + ".")) return;
+        if (!confirm("Accepter l'attestation " + (m.acad ? "de la partie " : "du module ") + m.num + " ?\n\nElle est établie au nom de : " + (m.attestation.nom + " " + (m.attestation.prenom || "")).trim() + ".")) return;
         S.attestations[cle] = { date: new Date().toISOString(), numero: m.attestation.numero };
         await sauver(); vueAttestations();
       };
@@ -916,7 +1259,7 @@
   // ------------------------------------------------------------ mode d'emploi
   function vueAide() {
     if (!AIDE) return vueAccueil();
-    var sections = AIDE.apprenant("evaluation", C.sigle, FC ? Object.assign({}, FC, { reviser: C.revision_type || "diapos", livre: C.libelle_pdf || "le guide du participant", labs_formateur: labsFC() && !FC.labs, releve: RELEVE_FC, ressources: !!(C.ressources && C.ressources.length) }) : FC).filter(function (s) {
+    var sections = AIDE.apprenant("evaluation", C.sigle, FC ? Object.assign({}, FC, { academique: !!ACAD, tentatives: ACAD ? ACAD.tentatives || 3 : null, seuil: FC.seuil, reviser: C.revision_type || "diapos", livre: C.libelle_pdf || "le guide du participant", labs_formateur: labsFC() && !FC.labs, releve: RELEVE_FC, ressources: !!(C.ressources && C.ressources.length) }) : FC).filter(function (s) {
       return (BADGES_ACTIFS || s.id !== "badges") && (!FC || s.id !== "attestations" || attestationsVisibles()) && (!FC || s.id !== "reviser" || !!C.revision) && (s.id !== "ressources" || !!(C.ressources && C.ressources.length));
     });
     cadre("aide", AIDE.page("Mode d'emploi", "Tout ce qu'il faut savoir pour utiliser NDAP SUKULU, sans quitter l'application.", [{ cle: "apprenant", titre: "Apprenant", sections: sections }]));
@@ -1021,12 +1364,14 @@
       }
     }
     var p = (location.hash.replace(/^#\/?/, "") || "accueil").split("/").map(decodeURIComponent);
+    if (p[0] !== "correction") CORR_OUVERTE = null;
     switch (p[0]) {
       case "commencer": return commencer(p[1]);
       case "session": return vueSession(p[1]);
-      case "progression": return vueProgression();
+      case "progression": return ACAD ? vueProgressionAcad() : vueProgression();
+      case "correction": return vueCorrection(p[1]);
       case "remises": return vueRemises();
-      case "resultats": return FC ? (RELEVE_FC ? vueReleveFC(p[1]) : vueProgression()) : vueResultats();
+      case "resultats": return ACAD ? vueReleveAcad() : FC ? (RELEVE_FC ? vueReleveFC(p[1]) : vueProgression()) : vueResultats();
       case "badges": return vueBadges();
       case "attestations": return vueAttestations(p[1] === "imprimer" ? p[2] : null);
       case "ressources": return vueRessources();
@@ -1041,7 +1386,36 @@
     if (ACTIVE && ACTIVE.statut === "en_cours") { clearTimeout(SAUVE); sauver(); e.preventDefault(); e.returnValue = ""; }
   });
   // les résultats publiés sont lus dès la connexion : les badges à accepter s'affichent à l'accueil
-  indexer().then(charger).then(function () { return resultatsAuto(); }).then(router).catch(function (e) {
+  // Passage au mode académique en cours de semestre (décision de l'auteur, 30/11/2026) : les comptes sont conservés,
+  // mais tout reprend de zéro. Les tentatives faites avec l'ancien moteur sortent du décompte et de l'affichage ;
+  // elles sont rangées, sans être effacées, dans S.avant_academique. Les nouvelles portent la marque « acad ».
+  async function migrerAcad() {
+    if (!ACAD || S.acad_depuis) return;
+    var anciennes = S.sessions.filter(function (s) { return !s.acad; });
+    if (anciennes.length) S.avant_academique = (S.avant_academique || []).concat(anciennes);
+    S.sessions = S.sessions.filter(function (s) { return s.acad; });
+    S.acad_depuis = maintenant(); S.clos = {}; S.corrections = {};
+    await sauver();
+  }
+  // Annonce de l'enseignant (cours.yaml academique.annonce : {id, texte}) : plein écran, texte rouge en majuscules
+  // sur fond bleu, dès la connexion ; l'étudiant doit cliquer sur COMPRIS pour continuer. Une fois par compte et par annonce.
+  function annonce() {
+    var A = ACAD && ACAD.annonce;
+    if (!A || !A.texte) return;
+    var cle = A.id || "annonce";
+    S.annonces = S.annonces || {};
+    if (S.annonces[cle]) return;
+    var f = document.createElement("div");
+    f.setAttribute("role", "alertdialog"); f.setAttribute("aria-modal", "true"); f.id = "annonce-enseignant";
+    f.style.cssText = "position:fixed;inset:0;z-index:10000;background:#0B3D91;display:flex;align-items:center;justify-content:center;padding:20px;overflow:auto";
+    f.innerHTML = '<div style="max-width:780px;color:#FF4D4D;text-transform:uppercase;font-weight:800;line-height:1.45;font-size:18px">' +
+      String(A.texte).split("\n").filter(function (l) { return l.trim(); }).map(function (l, i) { return '<p style="margin:0 0 12px' + (i ? "" : ";font-size:24px;text-align:center") + '">' + esc(l) + "</p>"; }).join("") +
+      '<div style="text-align:center;margin-top:22px"><button type="button" style="background:#FF4D4D;color:#fff;border:0;border-radius:8px;padding:14px 44px;font-size:22px;font-weight:800;cursor:pointer">COMPRIS</button></div></div>';
+    document.body.appendChild(f);
+    f.querySelector("button").focus();
+    f.querySelector("button").onclick = async function () { S.annonces[cle] = maintenant(); await sauver(); f.remove(); };
+  }
+  indexer().then(charger).then(migrerAcad).then(function () { return resultatsAuto(); }).then(router).then(annonce).catch(function (e) {
     main.innerHTML = '<div class="carte"><h1>Données illisibles</h1><p>Les sessions enregistrées sur cet appareil ne peuvent pas être déchiffrées avec ce compte (' + esc(e.message) + ").</p></div>";
   });
 })();
