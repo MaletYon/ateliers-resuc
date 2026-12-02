@@ -76,7 +76,7 @@
       location.hash = "#/accueil"; location.reload();
     };
     var s = document.createElement("script");
-    s.src = C.mode === "evaluation" ? "eval.js?v=202612020615" : "app.js?v=202612020615";   // évaluation sans corrigé, ou révision
+    s.src = C.mode === "evaluation" ? "eval.js?v=202612021948" : "app.js?v=202612021948";   // évaluation sans corrigé, ou révision
     document.body.appendChild(s);
   }
 
@@ -98,7 +98,9 @@
       '<form id="f-cnx" autocomplete="on"><label class="champ">Matricule<input id="mat" autocomplete="username" autocapitalize="characters" required></label>' +
       '<label class="champ">Mot de passe<input type="password" id="mdp" autocomplete="current-password" required></label>' +
       '<div class="actions"><button class="btn" type="submit" id="ok">Se connecter</button></div></form>' +
-      '<p id="msg" class="message' + (msg ? " ko" : "") + '">' + esc(msg || "") + "</p></div>" +
+      '<p id="msg" class="message' + (msg ? " ko" : "") + '">' + esc(msg || "") + "</p>" +
+      // note d'information sur les données personnelles, lisible avant la connexion (formations continues)
+      (C.protection_donnees_lien ? '<p class="petit" style="margin-bottom:0"><a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Protection de vos données personnelles</a></p>' : "") + "</div>" +
       (aDemo() ? '<div class="carte"><h3 style="margin-top:0">Essayer NDAP SUKULU</h3><p class="petit">Compte de démonstration, ouvert à tous : ' +
         "matricule <b>" + esc(K.DEMO.matricule) + "</b>, mot de passe <b>" + esc(K.DEMO.motDePasse) + "</b>. " +
         "Vos essais restent sur cet appareil et ne sont jamais transmis à l'enseignant.</p></div>" : ""));

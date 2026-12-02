@@ -1011,6 +1011,7 @@
     var cree = maintenant();
     var contenu = {
       matricule: U.matricule, nom: U.nom, prenom: U.prenom, cours: C.code, periode: I.periode || null,
+      consentement: S.consentement || null,   // preuve du consentement aux données personnelles, avec sa version
       exporte: cree, version_app: D.version, generee: D.genere, edition: C.edition, appareil: navigator.userAgent,
       sessions: sessions.map(function (s) {
         return { sid: s.sid, eval: s.eval, type: s.type, ch: s.ch, tentative: s.tentative, duree: s.duree, debut: s.debut,
@@ -1314,6 +1315,9 @@
       '</p><p class="petit doux">Connecté le ' + dateFr(U.ouvert) + ". Fermer l'onglet vous déconnecte.</p>" +
       '<div class="actions"><a class="btn petit second" href="#/deconnexion">Se déconnecter</a></div></div>';
     if (DEMO) h += carteInscription();
+    if (CFG.protection_donnees && !DEMO) h += '<h2>Vos données personnelles</h2><div class="carte"><p>' + (S.consentement && S.consentement.accord ? "Consentement donné le " + dateFr(S.consentement.date) + " (note version " + esc(S.consentement.version) + ")." : "Aucun consentement enregistré.") +
+      (C.protection_donnees_lien ? ' <a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Lire la note d\'information</a>' : "") + '</p><p class="petit doux">Vous pouvez retirer votre consentement à tout moment, sans vous justifier. La plateforme vous sera alors fermée ; écrivez à ' + esc(CFG.protection_donnees.contact || "votre formateur") + " pour demander la suppression de votre compte.</p>" +
+      '<div class="actions"><button class="btn petit second" id="cd-retirer" type="button">Retirer mon consentement</button></div></div>';
     if (!DEMO) h += '<h2>Changer de navigateur ou d\'appareil</h2><div class="carte"><p>Vos sessions, vos résultats, vos badges et vos attestations acceptés sont enregistrés dans ce navigateur, sur cet appareil. ' +
       "Pour continuer ailleurs, exportez votre contexte de session ici, puis importez-le dans l'autre navigateur après vous y être connecté.</p>" +
       '<p class="petit doux">Le fichier est chiffré avec votre clé personnelle : lui seul, sans votre mot de passe, ne révèle rien. L\'import complète ce qui existe déjà, il n\'efface rien. ' +
@@ -1327,6 +1331,11 @@
       ", version " + esc(D.version) + " du " + esc(D.genere) + ". " + EVALS.length + " évaluations. Vos sessions sont chiffrées sur cet appareil avec votre clé personnelle." +
       "<br>" + esc(C.pied) + "</div>";
     cadre("parametres", h);
+    if ($("cd-retirer")) $("cd-retirer").onclick = async function () {
+      if (!confirm("Retirer votre consentement ?\n\nLa plateforme vous sera fermée et vous serez déconnecté.")) return;
+      S.consentement = { accord: false, version: CFG.protection_donnees.version, date: maintenant() }; (S.consentements = S.consentements || []).push(S.consentement);
+      await sauver(); window.NS_DECONNEXION();
+    };
     if ($("ctx-exporter")) {
       $("ctx-exporter").onclick = async function () {
         try { message("msg-ctx", "Fichier téléchargé : " + (await exporterContexte()) + ". Rangez-le dans votre dossier Exports.", "ok"); }
@@ -1397,6 +1406,46 @@
     S.acad_depuis = maintenant(); S.clos = {}; S.corrections = {};
     await sauver();
   }
+  // Protection des données personnelles (standard des formations continues, 02/12/2026) : à la première connexion,
+  // fenêtre bloquante qui résume la note d'information (page publique protection-donnees.html, lisible avant connexion),
+  // case de consentement obligatoire, « J'accepte » ou « Je refuse ». L'accord est enregistré avec sa date et la version
+  // de la note ; une nouvelle version fait réapparaître la fenêtre. Retrait possible dans Paramètres.
+  function consentementDonnees() {
+    var P = CFG.protection_donnees;
+    if (!P || DEMO) return Promise.resolve();
+    var c = S.consentement;
+    if (c && c.accord && c.version === P.version) return Promise.resolve();
+    return new Promise(function (ok) {
+      var f = document.createElement("div");
+      f.setAttribute("role", "dialog"); f.setAttribute("aria-modal", "true"); f.id = "consentement-donnees";
+      f.style.cssText = "position:fixed;inset:0;z-index:10001;background:rgba(1,20,45,.82);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto";
+      f.innerHTML = '<div class="carte" style="max-width:720px;width:100%;max-height:92vh;overflow:auto;margin:0">' +
+        '<h2 style="margin-top:0">Protection de vos données personnelles</h2>' +
+        '<p class="petit doux">Note d\'information, version ' + esc(P.version) + ". Loi n° 2024/017 du 23 décembre 2024 portant protection des données à caractère personnel au Cameroun.</p>" +
+        "<ul>" + (P.resume || []).map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" +
+        (C.protection_donnees_lien ? '<p><a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Lire la note complète</a></p>' : "") +
+        '<label style="display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-weight:600"><input type="checkbox" id="cd-case" style="margin-top:4px">' +
+        "<span>" + esc(P.consentement) + "</span></label>" +
+        '<div class="actions"><button class="btn" id="cd-oui" type="button" disabled>J\'accepte</button><button class="btn second" id="cd-non" type="button">Je refuse</button></div>' +
+        '<p id="cd-msg" class="message" style="display:none"></p></div>';
+      document.body.appendChild(f);
+      var cas = f.querySelector("#cd-case"), oui = f.querySelector("#cd-oui");
+      cas.onchange = function () { oui.disabled = !cas.checked; };
+      oui.onclick = async function () {
+        if (!cas.checked) return;
+        S.consentement = { accord: true, version: P.version, date: maintenant() };
+        (S.consentements = S.consentements || []).push(S.consentement);
+        await sauver(); f.remove(); ok();
+      };
+      f.querySelector("#cd-non").onclick = function () {
+        var m = f.querySelector("#cd-msg");
+        m.style.display = "block"; m.className = "message avert";
+        m.innerHTML = "Vous avez refusé : la plateforme ne vous sera pas ouverte. Vous pouvez suivre l'atelier en salle. Pour demander la suppression de votre compte ou poser une question, écrivez à " +
+          esc(P.contact || "votre formateur") + '. <br><button class="btn petit" type="button" id="cd-sortir" style="margin-top:8px">Se déconnecter</button>';
+        f.querySelector("#cd-sortir").onclick = function () { window.NS_DECONNEXION(); };
+      };
+    });
+  }
   // Annonce de l'enseignant (cours.yaml academique.annonce : {id, texte}) : plein écran, texte rouge en majuscules
   // sur fond bleu, dès la connexion ; l'étudiant doit cliquer sur COMPRIS pour continuer. Une fois par compte et par annonce.
   function annonce() {
@@ -1415,7 +1464,7 @@
     f.querySelector("button").focus();
     f.querySelector("button").onclick = async function () { S.annonces[cle] = maintenant(); await sauver(); f.remove(); };
   }
-  indexer().then(charger).then(migrerAcad).then(function () { return resultatsAuto(); }).then(router).then(annonce).catch(function (e) {
+  indexer().then(charger).then(migrerAcad).then(function () { return resultatsAuto(); }).then(router).then(consentementDonnees).then(annonce).catch(function (e) {
     main.innerHTML = '<div class="carte"><h1>Données illisibles</h1><p>Les sessions enregistrées sur cet appareil ne peuvent pas être déchiffrées avec ce compte (' + esc(e.message) + ").</p></div>";
   });
 })();
