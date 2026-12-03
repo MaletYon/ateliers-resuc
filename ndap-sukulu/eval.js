@@ -322,7 +322,10 @@
     var h = '<style id="style-rel">' + STYLE_REL + "</style>" +
       '<div class="rel-outils"><label>Année <select id="rel-an">' + annees.map(function (a) { return "<option" + (a === an ? " selected" : "") + ">" + a + "</option>"; }).join("") + "</select></label>" +
       '<button class="btn" id="rel-pdf" type="button">Télécharger en PDF</button><a class="btn second" href="#/progression">Ma progression</a></div>' +
-      '<div class="rel"><div class="rel-haut">' + (C.logo_pied ? '<img src="img/' + esc(C.logo_pied) + '" alt="">' : "") +
+      // filigrane du relevé annuel : celui des attestations (cours.yaml formation_continue.attestation.filigrane)
+      '<div class="rel" style="position:relative;isolation:isolate">' + (FC && FC.attestation && FC.attestation.filigrane ? '<img src="img/' + esc(FC.attestation.filigrane) +
+        '" alt="" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:62%;max-height:80%;object-fit:contain;opacity:.08;z-index:-1;pointer-events:none">' : "") +
+      '<div class="rel-haut">' + (C.logo_pied ? '<img src="img/' + esc(C.logo_pied) + '" alt="">' : "") +
       "<div><p>" + esc((C.pied || "").split(" · ")[0]) + "</p><h1>RELEVÉ DE NOTES ANNUEL</h1><h2>" + esc(C.titre) + " · année " + an + "</h2></div>" +
       '<img class="rel-my" src="img/logo-maletyon.png" alt=""></div>' +
       '<div class="rel-id"><div><b>' + esc(U.prenom + " " + U.nom) + "</b><br>Identifiant " + esc(U.matricule) + "</div><div style=\"text-align:right\">Édité le " + dt(Date.now()) +
@@ -1173,7 +1176,7 @@
         m.attestation = { module: num, titre: c.titre, nom: U.nom, prenom: U.prenom, note: me.moyenne, fiches: 1, labs: 0, date: (date || maintenant()).slice(0, 10), numero: numero,
           annee: tri ? libPeriode(per) : an, periode: tri ? libPeriode(per).replace(/ trimestre /, " trim. ") : null, continue_: true, chapitres: [c.titre],
           contexte: { titre: C.titre, sigle: C.sigle, pied: C.pied, seuil: SEUIL_FC, lien: txt, titre_document: A.titre_document, sous_titre: c.titre,
-            bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, logos_bandeau: (A.logos_bandeau || []).map(function (f) { return "img/" + f; }), entete: A.entete ? { haut: A.entete.haut, bas: A.entete.bas, logos: (A.entete.logos || []).map(function (f) { return "img/" + f; }) } : null, qualite: "Le formateur",
+            bandeau: A.bandeau, logo_gauche: A.logo_gauche ? "img/" + A.logo_gauche : null, logo_droite: A.logo_droite ? "img/" + A.logo_droite : null, logos_bandeau: (A.logos_bandeau || []).map(function (f) { return "img/" + f; }), filigrane: A.filigrane ? "img/" + A.filigrane : null, ligne_bas: A.ligne_bas || null, entete: A.entete ? { haut: A.entete.haut, bas: A.entete.bas, logos: (A.entete.logos || []).map(function (f) { return "img/" + f; }) } : null, qualite: "Le formateur",
             texte_bas: "Elle est calculée par la salle de classe à partir des tentatives enregistrées, la meilleure " + (tri ? "du trimestre " : "") + "étant retenue. Elle vaut avec les signatures apposées. Le code ci-contre reprend son contenu." } };
       }
       return m;
@@ -1315,8 +1318,8 @@
       '</p><p class="petit doux">Connecté le ' + dateFr(U.ouvert) + ". Fermer l'onglet vous déconnecte.</p>" +
       '<div class="actions"><a class="btn petit second" href="#/deconnexion">Se déconnecter</a></div></div>';
     if (DEMO) h += carteInscription();
-    if (CFG.protection_donnees && !DEMO) h += '<h2>Vos données personnelles</h2><div class="carte"><p>' + (S.consentement && S.consentement.accord ? "Consentement donné le " + dateFr(S.consentement.date) + " (note version " + esc(S.consentement.version) + ")." : "Aucun consentement enregistré.") +
-      (C.protection_donnees_lien ? ' <a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Lire la note d\'information</a>' : "") + '</p><p class="petit doux">Vous pouvez retirer votre consentement à tout moment, sans vous justifier. La plateforme vous sera alors fermée ; écrivez à ' + esc(CFG.protection_donnees.contact || "votre formateur") + " pour demander la suppression de votre compte.</p>" +
+    if (CFG.protection_donnees && (!DEMO || CFG.protection_donnees.demo)) h += '<h2>Vos données personnelles</h2><div class="carte"><p>' + (S.consentement && S.consentement.accord ? "Consentement donné le " + dateFr(S.consentement.date) + " (note version " + esc(S.consentement.version) + ")." : "Aucun consentement enregistré.") +
+      (C.protection_donnees_lien ? ' <a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Lire la note d\'information</a>' : "") + '</p>' + (CFG.protection_donnees.avertissement_retrait ? '<p class="message avert">' + esc(CFG.protection_donnees.avertissement_retrait) + '</p>' : "") + '<p class="petit doux">Vous pouvez retirer votre consentement à tout moment, sans vous justifier. La plateforme vous sera alors fermée ; écrivez à ' + esc(CFG.protection_donnees.contact || "votre formateur") + " pour demander la suppression de votre compte.</p>" +
       '<div class="actions"><button class="btn petit second" id="cd-retirer" type="button">Retirer mon consentement</button></div></div>';
     if (!DEMO) h += '<h2>Changer de navigateur ou d\'appareil</h2><div class="carte"><p>Vos sessions, vos résultats, vos badges et vos attestations acceptés sont enregistrés dans ce navigateur, sur cet appareil. ' +
       "Pour continuer ailleurs, exportez votre contexte de session ici, puis importez-le dans l'autre navigateur après vous y être connecté.</p>" +
@@ -1332,7 +1335,7 @@
       "<br>" + esc(C.pied) + "</div>";
     cadre("parametres", h);
     if ($("cd-retirer")) $("cd-retirer").onclick = async function () {
-      if (!confirm("Retirer votre consentement ?\n\nLa plateforme vous sera fermée et vous serez déconnecté.")) return;
+      if (!confirm("Retirer votre consentement ?\n\n" + (CFG.protection_donnees.avertissement_retrait ? CFG.protection_donnees.avertissement_retrait + "\n\n" : "") + "La plateforme vous sera fermée et vous serez déconnecté.")) return;
       S.consentement = { accord: false, version: CFG.protection_donnees.version, date: maintenant() }; (S.consentements = S.consentements || []).push(S.consentement);
       await sauver(); window.NS_DECONNEXION();
     };
@@ -1412,7 +1415,9 @@
   // de la note ; une nouvelle version fait réapparaître la fenêtre. Retrait possible dans Paramètres.
   function consentementDonnees() {
     var P = CFG.protection_donnees;
-    if (!P || DEMO) return Promise.resolve();
+    if (!P || (DEMO && !P.demo)) return Promise.resolve();   // P.demo : la fenêtre s'impose aussi au compte de démonstration
+    // P.demande « nouveaux » (cours déjà engagés) : seul un compte sans aucune activité sur ce navigateur voit la fenêtre
+    if (P.demande === "nouveaux" && !S.consentement && ((S.sessions || []).length || (S.avant_academique || []).length)) return Promise.resolve();
     var c = S.consentement;
     if (c && c.accord && c.version === P.version) return Promise.resolve();
     return new Promise(function (ok) {
@@ -1440,7 +1445,7 @@
       f.querySelector("#cd-non").onclick = function () {
         var m = f.querySelector("#cd-msg");
         m.style.display = "block"; m.className = "message avert";
-        m.innerHTML = "Vous avez refusé : la plateforme ne vous sera pas ouverte. Vous pouvez suivre l'atelier en salle. Pour demander la suppression de votre compte ou poser une question, écrivez à " +
+        m.innerHTML = "Vous avez refusé : la plateforme ne vous sera pas ouverte. " + (P.refus ? esc(P.refus) + " " : "") + "Pour demander la suppression de votre compte ou poser une question, écrivez à " +
           esc(P.contact || "votre formateur") + '. <br><button class="btn petit" type="button" id="cd-sortir" style="margin-top:8px">Se déconnecter</button>';
         f.querySelector("#cd-sortir").onclick = function () { window.NS_DECONNEXION(); };
       };

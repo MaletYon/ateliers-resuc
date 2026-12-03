@@ -43,6 +43,8 @@
     ".att-entete .elogos{display:flex;justify-content:center;margin:0 auto;width:205mm}.att-entete .elogos div{flex:1;height:21mm;display:flex;align-items:center;justify-content:center;border:1px dashed #C8C8C8;margin-left:-1px}" +
     ".att-entete .elogos img{max-height:18mm;max-width:44mm;display:block}.att-entete hr{border:0;border-top:1px solid #BFBFBF;margin:2.5mm -14mm 1.5mm}.att-entete .e3{margin:0;font-size:12pt}" +
     ".att.ent .att-centre{padding-top:3.5mm}.att.ent .att-centre h1{font-size:28pt}.att.ent .att-sous{margin:1mm 0 4mm}.att.ent .att-nom{margin:2.5mm 0 3mm;font-size:25pt}.att.ent .att-chiffres{margin:4mm 0 4mm}" +
+    // Filigrane (cours.yaml attestation.filigrane, RESUC 03/12/2026) : logo pâle au centre, derrière le texte
+    ".att-filigrane{position:absolute;left:50%;top:57%;transform:translate(-50%,-50%);height:125mm;max-width:200mm;opacity:.08;z-index:0;pointer-events:none}.att.fil>*:not(.att-filigrane){position:relative;z-index:1}.att.fil .att-centre,.att.fil .att-bas{background:transparent}.att.fil .att-chiffres div{background:rgba(242,244,247,.7)}" +
     "@media print{body.mode-att{background:#fff}.att-outils{display:none}.att{margin:0}}";
   // a : attestation délivrée ; x : { titre, sigle, pied, seuil, enseignant, mention, lien, logo, signature }
   // signature : image de la signature de l'enseignant (adresse data:), facultative. L'image porte le nom du signataire.
@@ -62,9 +64,10 @@
     if (a.labs) tuiles.push([a.labs + " / " + a.labs, "Laboratoires réalisés"]);
     tuiles.push([x.seuil + " %", "Seuil de réussite"]);
     var E = x.entete;   // en-tête blanc officiel à la place du bandeau sombre
-    return (E ? '<article class="att ent"><header class="att-entete">' + (E.haut || []).map(function (l, i) { return '<p class="e' + (i + 1) + '">' + esc(l) + "</p>"; }).join("") +
+    var FIL = x.filigrane ? '<img class="att-filigrane" src="' + esc(x.filigrane) + '" alt="">' : "";
+    return (E ? '<article class="att ent' + (FIL ? " fil" : "") + '">' + FIL + '<header class="att-entete">' + (E.haut || []).map(function (l, i) { return '<p class="e' + (i + 1) + '">' + esc(l) + "</p>"; }).join("") +
         '<div class="elogos">' + (E.logos || []).map(function (l) { return '<div><img src="' + esc(l) + '" alt=""></div>'; }).join("") + "</div><hr>" + (E.bas ? '<p class="e3">' + esc(E.bas) + "</p>" : "") + "</header>"
-      : '<article class="att"><header class="att-haut">' + haut + '</header><div class="att-filet"></div>') +
+      : '<article class="att' + (FIL ? " fil" : "") + '">' + FIL + '<header class="att-haut">' + haut + '</header><div class="att-filet"></div>') +
       '<div class="att-centre"><h1>' + esc(doc || "ATTESTATION DE RÉUSSITE") + '</h1><p class="att-sous">' + (part ? (a.prologue ? "" : "Partie " + a.module + " · ") + esc(a.titre) : doc ? esc(x.sous_titre || a.titre) : "Module " + a.module + " · " + esc(a.titre)) +
       '</p><p class="att-texte">' + (doc || part ? esc(qual) + " atteste que" : "MaletYon atteste que") + '</p><p class="att-nom">' +
       esc((a.nom + " " + (a.prenom || "")).trim()) + '</p><p class="att-texte">' + (part ?
@@ -72,16 +75,16 @@
         a.periode || a.continue_ ?
         "a atteint, le <b>" + esc(dateLongue(a.date)) + "</b>, la note minimale du module " + a.module + " de la formation <b>" + esc(x.titre) + " (" + esc(x.sigle) + ")</b>.</p>" :
         "a validé, le <b>" + esc(dateLongue(a.date)) + "</b>, " + (doc ? "son parcours <b>" + esc(a.titre) + "</b>" : "le module " + a.module) + " du cours <b>" + esc(x.titre) + " (" + esc(x.sigle) + ")</b>.</p>") +
-      '<div class="att-chiffres">' + tuiles.map(function (t) { return "<div><b>" + t[0] + "</b><span>" + t[1] + "</span></div>"; }).join("") + "</div>" +
+      '<div class="att-chiffres">' + tuiles.map(function (t) { return "<div><b" + (String(t[0]).length > 8 ? ' style="font-size:15pt;white-space:nowrap;line-height:1.55"' : "") + ">" + t[0] + "</b><span>" + t[1] + "</span></div>"; }).join("") + "</div>" +
       '<p class="att-chap"><b>Chapitres évalués :</b> ' + esc((a.chapitres || []).join(" · ")) + "</p></div>" +
-      '<footer class="att-bas"><div class="att-qr" data-lien="' + esc(x.lien) + '">' + qr(x.lien) + "</div><div><p>Attestation produite par " + (x.texte_bas ? "la salle de classe" : "l'espace enseignant") + " NDAP SUKULU sous le N° <b>" + esc(a.numero) +
+      '<footer class="att-bas"><div class="att-qr" data-lien="' + esc(x.lien) + '">' + qr(x.lien) + "</div><div><p>Attestation produite par " + (x.produit_par || (x.texte_bas ? "la salle de classe" : "l'espace enseignant")) + " NDAP SUKULU sous le N° <b>" + esc(a.numero) +
       "</b>. " + (x.texte_bas ? esc(x.texte_bas) : "Elle atteste un résultat de contrôle continu obtenu à distance, sans surveillance des épreuves. Elle n'est ni un diplôme ni un relevé de notes officiel et n'engage pas l'établissement où le cours est dispensé. " +
       "Son authenticité se vérifie en scannant le code ci-contre.") + (x.mention ? " " + esc(x.mention) : "") + "</p>" +
-      '<p class="att-ens">' + (x.enseignant && !x.signature ? "<b>Enseignant :</b> " + esc(x.enseignant) + " · " : "") + esc(contexte) + " · <span>" + esc(a.annee) + "</span></p></div>" +
+      '<p class="att-ens">' + (x.enseignant && !x.signature ? "<b>Enseignant :</b> " + esc(x.enseignant) + " · " : "") + esc(x.ligne_bas || contexte) + " · <span>" + esc(a.annee) + "</span></p></div>" +
       // x.signataires : [{ qualite, nom, image }] (formation continue) ; un emplacement vide attend une signature à venir
       (x.signataires ? '<div class="att-sigs">' + x.signataires.map(function (g) {
         return '<div class="att-sig"><span>' + esc(g.qualite) + "</span>" + (g.image ? '<img src="' + esc(g.image) + '" alt="">' : '<div class="att-vide"></div>') + "<b>" + esc(g.nom || "") + "</b></div>"; }).join("") + "</div>" :
-      x.signature ? '<div class="att-sig"><span>' + esc(qual) + '</span><img src="' + esc(x.signature) + '" alt="Signature de ' + esc(x.enseignant || "l'enseignant") + '"></div>' : "") +
+      x.signature ? '<div class="att-sig"><span>' + esc(qual) + '</span><img src="' + esc(x.signature) + '" alt="Signature de ' + esc(x.enseignant || "l'enseignant") + '"' + (x.nom_sig ? ' style="height:15mm"' : "") + '>' + (x.nom_sig ? "<b>" + esc(x.nom_sig) + "</b>" : "") + "</div>" : "") +
       "</footer></article>";
   }
   // Passe la page en mode impression (A4 paysage) ; quitter() remet l'affichage normal.
