@@ -762,6 +762,7 @@
   // cours.yaml « logos_pied » : logos des partenaires alignés après le texte du pied de page (RESUC, 02/12/2026)
   (function () { var sp = document.getElementById("pied"); if (C.logos_pied && C.logos_pied.length && sp && !document.getElementById("logos-pied")) { var d = document.createElement("span"); d.id = "logos-pied"; d.style.cssText = "display:inline-flex;flex-wrap:wrap;justify-content:center;gap:6px;align-items:center;margin:6px 0 0 10px;vertical-align:middle;max-width:100%"; C.logos_pied.forEach(function (f) { var im = document.createElement("img"); im.src = "img/" + f; im.alt = ""; im.style.cssText = "height:34px;width:auto;background:#fff;padding:2px;border-radius:4px"; d.appendChild(im); }); sp.parentNode.insertBefore(d, sp.nextSibling); } })();
   document.title = "NDAP SUKULU · " + C.sigle;
+  if (C.vocabulaire && window.NS_ATTESTATION) window.NS_ATTESTATION.vocabulaire(C.vocabulaire);
   window.addEventListener("hashchange", router);
   // Un lien vers la page courante (« Refaire une fiche ») ne déclenche pas
   // hashchange : on relance la vue nous-mêmes.

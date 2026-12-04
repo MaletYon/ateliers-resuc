@@ -1469,6 +1469,7 @@
     f.querySelector("button").focus();
     f.querySelector("button").onclick = async function () { S.annonces[cle] = maintenant(); await sauver(); f.remove(); };
   }
+  if (C.vocabulaire && window.NS_ATTESTATION && window.NS_ATTESTATION.vocabulaire) window.NS_ATTESTATION.vocabulaire(C.vocabulaire);   // « lab » -> « cas pratique » (formations continues)
   indexer().then(charger).then(migrerAcad).then(function () { return resultatsAuto(); }).then(router).then(consentementDonnees).then(annonce).catch(function (e) {
     main.innerHTML = '<div class="carte"><h1>Données illisibles</h1><p>Les sessions enregistrées sur cet appareil ne peuvent pas être déchiffrées avec ce compte (' + esc(e.message) + ").</p></div>";
   });

@@ -96,5 +96,28 @@
     document.body.classList.remove("mode-att");
     var st = document.getElementById("style-att"); if (st) st.remove();
   }
-  window.NS_ATTESTATION = { STYLE: STYLE, html: html, qr: qr, dateLongue: dateLongue, entrer: entrer, quitter: quitter };
+  // Vocabulaire propre au cours (cours.yaml « vocabulaire », formations continues, 04/12/2026) : « lab » devient par
+  // exemple « cas pratique » dans toute l'interface, le mode d'emploi et les attestations. Les identifiants en capitales
+  // (RESUC-LAB-01) et le mot « laboratoire » du contenu ne sont pas touchés, sauf l'intitulé « Laboratoires réalisés ».
+  function vocabulaire(V) {
+    if (!V || !V.lab || window.NS_VOCAB_ACTIF) return;
+    window.NS_VOCAB_ACTIF = true;
+    var sg = V.lab, pl = V.labs || V.lab.replace(/^(\S+)/, "$1s").replace(/ (\S+)$/, " $1s");
+    var maj = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
+    var R = [[/Laboratoires réalisés/g, maj(pl) + " réalisés"], [/\bLabs\b/g, maj(pl)], [/\blabs\b/g, pl], [/\bLab\b/g, maj(sg)], [/\blab\b/g, sg]];
+    var conv = function (t) { if (!t || !/[Ll]ab/.test(t)) return t; t = t.replace(/Trace Labs/g, "Trace\u0001"); R.forEach(function (r) { t = t.replace(r[0], r[1]); }); return t.replace(/Trace\u0001/g, "Trace Labs"); };
+    window.NS_VOCAB = conv;
+    var SAUT = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, INPUT: 1, CODE: 1, PRE: 1 };
+    function traiter(n) {
+      if (n.nodeType === 3) { var v = conv(n.nodeValue); if (v !== n.nodeValue) n.nodeValue = v; return; }
+      if (n.nodeType !== 1 || SAUT[n.nodeName]) return;
+      ["title", "placeholder", "aria-label", "alt"].forEach(function (a) { var x = n.getAttribute && n.getAttribute(a); if (x) { var y = conv(x); if (y !== x) n.setAttribute(a, y); } });
+      for (var c = n.firstChild; c; c = c.nextSibling) traiter(c);
+    }
+    traiter(document.body); document.title = conv(document.title);
+    new MutationObserver(function (ms) { ms.forEach(function (m) {
+      if (m.type === "characterData") traiter(m.target); else for (var i = 0; i < m.addedNodes.length; i++) traiter(m.addedNodes[i]);
+    }); }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+  window.NS_ATTESTATION = { STYLE: STYLE, html: html, qr: qr, dateLongue: dateLongue, entrer: entrer, quitter: quitter, vocabulaire: vocabulaire };
 })();
