@@ -12,6 +12,54 @@
   var CLE_ECHECS = "ndap-sukulu-echecs:" + C.code;
   var main = document.getElementById("app");
 
+  // Langue de l'interface (04/12/2026). La page a déjà chargé les scripts de la langue retenue (window.NS_LANGUE).
+  // Le contenu porte ses traductions dans des blocs « en » : ils remplacent le français quand ils existent,
+  // sinon le français reste, il fait foi. Choix : écran de connexion et Paramètres ; à défaut, la langue
+  // prévue par le compte (profil « langue »), puis le français.
+  var LANGUES = C.langues || ["fr"], LANGUE = window.NS_LANGUE || "fr";
+  var CLE_LANGUE = "ndap-sukulu:langue:" + C.code, CLE_LANGUE_CHOISIE = "ndap-sukulu:langue-choisie:" + C.code;
+  function objet(x) { return x && typeof x === "object" && !Array.isArray(x); }
+  function fusion(a, e) {
+    Object.keys(e).forEach(function (k) {
+      if (Array.isArray(a[k]) && Array.isArray(e[k]) && a[k].length === e[k].length && a[k].every(objet) && e[k].every(objet)) a[k].forEach(function (x, i) { fusion(x, e[k][i]); });
+      else if (objet(a[k]) && objet(e[k])) fusion(a[k], e[k]);
+      else a[k] = e[k];
+    });
+  }
+  function localiser(x) {
+    if (Array.isArray(x)) { x.forEach(localiser); return x; }
+    if (!objet(x)) return x;
+    var e = x[LANGUE];
+    if (LANGUE !== "fr" && objet(e)) fusion(x, e);
+    LANGUES.forEach(function (l) { if (l !== "fr" && objet(x[l])) delete x[l]; });
+    Object.keys(x).forEach(function (k) { if (x[k] && typeof x[k] === "object") localiser(x[k]); });
+    return x;
+  }
+  function langueCompte(id, profil) {
+    if (LANGUES.length < 2) return "fr";
+    var l = null;
+    try { l = localStorage.getItem(CLE_LANGUE + ":" + id); } catch (e) {}
+    if (l && LANGUES.indexOf(l) >= 0) return l;
+    var choisie = false;
+    try { choisie = sessionStorage.getItem(CLE_LANGUE_CHOISIE) === "1"; } catch (e) {}
+    if (choisie) { try { localStorage.setItem(CLE_LANGUE + ":" + id, LANGUE); } catch (e) {} return LANGUE; }
+    var p = String((profil && profil.langue) || "").toLowerCase().slice(0, 2);
+    p = p === "an" ? "en" : p;   // « anglais » accepté
+    return LANGUES.indexOf(p) >= 0 ? p : "fr";
+  }
+  window.NS_LANGUES = LANGUES;
+  window.NS_LOCALISER = localiser;
+  window.NS_CHOISIR_LANGUE = function (l) {
+    if (LANGUES.indexOf(l) < 0) return;
+    var u = window.NS_UTILISATEUR;
+    try {
+      localStorage.setItem(CLE_LANGUE, l);
+      if (u && u.id) localStorage.setItem(CLE_LANGUE + ":" + u.id, l); else sessionStorage.setItem(CLE_LANGUE_CHOISIE, "1");
+    } catch (e) {}
+    location.reload();
+  };
+  localiser(D);
+
   function esc(s) {
     return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
@@ -36,6 +84,7 @@
     var plein = await K.dechiffrer(cle, D.scelle);
     Object.assign(D, plein);
     delete D.scelle;
+    localiser(D);
     var attente = {};
     window.NS_SCELLE = function (id, boite) { if (attente[id]) attente[id](boite); };
     function charger(rel) {
@@ -76,7 +125,8 @@
       location.hash = "#/accueil"; location.reload();
     };
     var s = document.createElement("script");
-    s.src = C.mode === "evaluation" ? "eval.js?v=202612041859" : "app.js?v=202612041859";   // évaluation sans corrigé, ou révision
+    s.src = C.mode === "evaluation" ? "eval.js?v=202612042052" : "app.js?v=202612042052";   // évaluation sans corrigé, ou révision
+    if (LANGUE !== "fr" && C.mode === "evaluation") s.src = s.src.replace("/eval.js", "/eval_" + LANGUE + ".js");
     document.body.appendChild(s);
   }
 
@@ -123,8 +173,14 @@
 
   function aDemo() { return !D.scelle && Object.keys(I.comptes).some(function (k) { return I.comptes[k].d; }); }
 
+  function choixLangue() {
+    if (LANGUES.length < 2) return "";
+    var noms = { fr: "Français", en: "English" };
+    return '<p class="petit" style="margin-top:0">' + LANGUES.map(function (l) {
+      return l === LANGUE ? "<strong>" + noms[l] + "</strong>" : '<a href="#" data-langue="' + l + '">' + noms[l] + "</a>"; }).join(" · ") + "</p>";
+  }
   function formulaire(msg) {
-    page('<div class="carte"><h1 style="margin-top:0">Connexion</h1>' +
+    page('<div class="carte">' + choixLangue() + '<h1 style="margin-top:0">Connexion</h1>' +
       '<p class="petit doux">' + esc(C.sigle) + " · " + esc(C.titre) +
       (I.periode ? "<br>Classe " + esc(I.periode.annee) + " · " + esc(I.periode.semestre) : "") +
       ".<br>Saisissez le matricule et le mot de passe remis par votre enseignant.</p>" +
@@ -133,11 +189,15 @@
       '<div class="actions"><button class="btn" type="submit" id="ok">Se connecter</button></div></form>' +
       '<p id="msg" class="message' + (msg ? " ko" : "") + '">' + esc(msg || "") + "</p>" +
       // note d'information sur les données personnelles, lisible avant la connexion (formations continues)
-      (C.protection_donnees_lien ? '<p class="petit" style="margin-bottom:0"><a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Protection de vos données personnelles</a></p>' : "") + "</div>" +
+      (C.protection_donnees_lien ? '<p class="petit" style="margin-bottom:0"><a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Protection de vos données personnelles</a></p>' : "") +
+      (C.note_traduction ? '<p class="petit doux" style="margin-bottom:0">' + esc(C.note_traduction) + "</p>" : "") + "</div>" +
       (aDemo() ? '<div class="carte"><h3 style="margin-top:0">Essayer NDAP SUKULU</h3><p class="petit">Compte de démonstration, ouvert à tous : ' +
         "matricule <b>" + esc(K.DEMO.matricule) + "</b>, mot de passe <b>" + esc(K.DEMO.motDePasse) + "</b>. " +
         "Vos essais restent sur cet appareil et ne sont jamais transmis à l'enseignant.</p></div>" : ""));
     document.getElementById("mat").focus();
+    Array.prototype.forEach.call(document.querySelectorAll("[data-langue]"), function (a) {
+      a.onclick = function (ev) { ev.preventDefault(); window.NS_CHOISIR_LANGUE(a.getAttribute("data-langue")); };
+    });
     document.getElementById("f-cnx").onsubmit = async function (ev) {
       ev.preventDefault();
       var w = attente(), m = document.getElementById("msg"), b = document.getElementById("ok");
@@ -153,6 +213,9 @@
                   aes: o.aesBrut, mac: o.macBrut, ouvert: new Date().toISOString(), demo: !!compte.d };
         if (D.scelle) u.cc = o.cc;
         try { sessionStorage.setItem(CLE_SESSION, JSON.stringify(u)); localStorage.removeItem(CLE_ECHECS); } catch (e) {}
+        // langue du compte : si elle diffère de celle de la page, on recharge (la session reste ouverte)
+        var lc = langueCompte(id, profil);
+        if (lc !== LANGUE) { try { localStorage.setItem(CLE_LANGUE, lc); } catch (e) {} location.reload(); return; }
         demarrer(u);
       } catch (e) {
         var n = noterEchec().n;

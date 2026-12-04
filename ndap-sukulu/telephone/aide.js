@@ -20,7 +20,7 @@
   var BADGES = {
     id: "badges", titre: "Gagner et accepter un badge",
     html: "<p>Un badge récompense un chapitre réussi. Il existe quatre niveaux.</p>" +
-      tab(["Niveau", "Score du chapitre", "Couleur"], [["Acquis", "60 à 69 %", "vermeil"], ["Validé", "70 à 84 %", "bronze"], ["Maîtrise", "85 à 94 %", "argent"], ["Excellence", "95 à 100 %", "or"]]) +
+      tab(["Niveau", "Score du chapitre", "Couleur"], [["Acquis", "60 à 69 %", "vermeil"], ["Validé", "70 à 84 %", "bronze"], ["Maîtrise", "85 à 94 %", "argenté"], ["Excellence", "95 à 100 %", "doré"]]) +
       ul(["Le score d'un chapitre est la moyenne de ses évaluations : la fiche du chapitre et, s'il en a, ses labs.",
           "Pour chaque évaluation, votre <strong>meilleur essai</strong> est retenu.",
           "Toutes les évaluations du chapitre doivent être faites. Sous 60 %, aucun badge."]) +
@@ -53,6 +53,15 @@
       ul(["Vos sessions, vos résultats, vos badges et vos attestations restent lisibles après le changement.",
           "Pour utiliser un nouveau mot de passe sur un autre appareil, refaites le changement sur cet appareil.",
           "Si votre formateur réinitialise votre compte, le mot de passe changé cesse de fonctionner. Utilisez celui qu'il vous remet."])
+  };
+  // Choix de la langue (04/12/2026) : rubrique affichée seulement quand le cours existe en plusieurs langues.
+  var LANGUE = {
+    id: "langue", titre: "Choisir la langue",
+    html: "<p>Sur l'écran de connexion, puis dans <strong>Paramètres</strong>, rubrique <strong>Langue</strong>, choisissez Français ou English. L'application se recharge dans la langue choisie, sans vous déconnecter.</p>" +
+      ul(["Le choix est retenu sur cet appareil et dans ce navigateur.",
+          "Si votre compte prévoit l'anglais, l'application s'ouvre en anglais à votre première connexion. Vous pouvez revenir au français à tout moment.",
+          "Ce qui n'est pas encore traduit reste en français. Le texte français fait foi.",
+          "Vos sessions, vos résultats, vos badges et vos attestations sont les mêmes dans les deux langues."])
   };
   var CHANGER = {
     id: "navigateur", titre: "Changer de navigateur ou d'appareil",
@@ -157,6 +166,7 @@
     ORGANISER,
     CHANGER,
     MOTDEPASSE,
+    LANGUE,
     { id: "affichage", titre: "Régler l'affichage",
       html: "<p>Dans <strong>Paramètres</strong>, rubrique Affichage, choisissez Clair, Sombre ou Automatique.</p>" },
     PRATIQUES,
@@ -354,6 +364,7 @@
       ORGANISER,
       CHANGER,
       MOTDEPASSE,
+      LANGUE,
       { id: "affichage", titre: "Régler l'affichage", html: "<p>Dans <strong>Paramètres</strong>, rubrique Affichage, choisissez Clair, Sombre ou Automatique.</p>" },
       PRATIQUES,
       { id: "pannes", titre: "Problèmes fréquents",
@@ -451,7 +462,8 @@
 
   function apprenant(mode, sigle, fc) {
     var ev = mode === "evaluation", nom = String(sigle || "COURS").replace(/[^A-Za-z0-9_-]/g, "");
-    return (fc ? (fc.academique ? academique(fc) : formationContinue(fc)).filter(function (x) { return (fc.releve !== false || x.id !== "resultats") && (fc.labs_formateur || x.id !== "remettre-lab"); }) : ev ? EVALUATION : REVISION).map(function (s) {
+    return (fc ? (fc.academique ? academique(fc) : formationContinue(fc)).filter(function (x) { return (fc.releve !== false || x.id !== "resultats") && (fc.labs_formateur || x.id !== "remettre-lab"); }) : ev ? EVALUATION : REVISION).filter(function (s) {
+      return s.id !== "langue" || ((window.NS_DATA && window.NS_DATA.cours && window.NS_DATA.cours.langues) || []).length > 1; }).map(function (s) {
       return { id: s.id, titre: s.titre, html: s.html.replace(/\{SIGLE\}/g, nom)
         .replace(/\{EXPORTS\}/g, fc ? "votre contexte de session" : ev ? "vos fichiers de synthèse, votre contexte de session" : "votre progression")
         .replace(/\{RECUS\}/g, ev ? "le fichier <code>resultats.js</code>" : "les fichiers du cours") };

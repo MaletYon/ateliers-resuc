@@ -191,7 +191,7 @@
     var d = t ? new Date(t) : new Date();
     return d.getFullYear() + "-T" + (Math.floor(d.getMonth() / 3) + 1);
   }
-  function libPeriode(p) { return p === "tout" ? "depuis le début" : p.replace(/^(\d+)-T(\d)$/, function (m, a, t) { return (t === "1" ? "1er" : t + "e") + " trimestre " + a; }); }
+  function libPeriode(p) { return p === "tout" ? "depuis le début" : p.replace(/^(\d+)-T(\d)$/, function (m, a, t) { return ["", "1er trimestre ", "2e trimestre ", "3e trimestre ", "4e trimestre "][+t] + a; }); }   // libellés entiers, traduisibles
   function meilleur(evId, per) {
     var m = null;
     S.sessions.forEach(function (x) {
@@ -1225,7 +1225,7 @@
       else if (a) c += '<p><span class="etiquette avert">obtenue, à accepter</span> ' + (m.acad ? "niveau " + a.niveau + " · note de la partie " : "note du module ") + a.note + " %</p>" +
         '<div class="actions"><button class="btn petit" data-att-accepter="' + cle + '">Accepter cette attestation</button></div>';
       else c += '<p class="doux" style="margin-bottom:0">' + (m.acad ? (m.complet ? "Partie close avec " + pc(m.pct) + ", sous le seuil de " + seuil + " %." : "Partie en cours, note actuelle " + pc(m.pct) + ". L'attestation est remise à la clôture de la partie.") : !m.total ? "Ce module n'a pas d'évaluation." : m.complet ? "Moyenne de " + m.pct + " %, sous le seuil de " + seuil + " %." :
-        m.remis + " évaluation" + (m.remis > 1 ? "s" : "") + " remise" + (m.remis > 1 ? "s" : "") + " sur " + m.total + ".") + "</p>";
+        m.remis + " évaluation" + (m.remis > 1 ? "s" : "") + (m.remis > 1 ? " remises" : " remise") + " sur " + m.total + ".") + "</p>";
       return c + "</div>";
     }).join("");
     cadre("attestations", h);
@@ -1340,6 +1340,10 @@
     h += '<h2>Affichage</h2><div class="carte"><div class="actions" style="margin-top:0">' +
       '<button class="btn petit second" data-theme="">Automatique</button><button class="btn petit second" data-theme="clair">Clair</button>' +
       '<button class="btn petit second" data-theme="sombre">Sombre</button></div></div>';
+    if ((window.NS_LANGUES || []).length > 1) h += '<h2>Langue</h2><div class="carte"><div class="actions" style="margin-top:0">' +
+      window.NS_LANGUES.map(function (l) { return '<button class="btn petit' + (l === (window.NS_LANGUE || "fr") ? "" : " second") + '" data-langue="' + l + '">' + ({ fr: "Français", en: "English" })[l] + "</button>"; }).join("") +
+      '</div><p class="petit doux">L\'interface et les contenus déjà traduits passent dans la langue choisie. Ce qui n\'est pas encore traduit reste en français, qui fait foi. Le choix est retenu sur cet appareil.</p>' +
+      (C.note_traduction ? '<p class="petit doux">' + esc(C.note_traduction) + "</p>" : "") + "</div>";
     h += '<h2>À propos</h2><div class="carte petit">NDAP SUKULU autonome, mode évaluation, édition ' + (TEL ? "téléphone" : "ordinateur") +
       ", version " + esc(D.version) + " du " + esc(D.genere) + ". " + EVALS.length + " évaluations. Vos sessions sont chiffrées sur cet appareil avec votre clé personnelle." +
       "<br>" + esc(C.pied) + "</div>";
@@ -1372,6 +1376,9 @@
         ev.target.value = "";
       };
     }
+    document.querySelectorAll("[data-langue]").forEach(function (b) {
+      b.onclick = function () { if (window.NS_CHOISIR_LANGUE) window.NS_CHOISIR_LANGUE(b.getAttribute("data-langue")); };
+    });
     document.querySelectorAll("[data-theme]").forEach(function (b) {
       b.onclick = function () {
         var t = b.getAttribute("data-theme");
