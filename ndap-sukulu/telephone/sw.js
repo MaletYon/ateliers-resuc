@@ -1,5 +1,5 @@
 /* Édition téléphone : met l'application en cache pour fonctionner hors ligne. */
-var CACHE = "ndap-sukulu-0.1-202612041827";
+var CACHE = "ndap-sukulu-0.1-202612041848";
 var FICHIERS = ["./", "./aide.js", "../ajouts.js", "./app.js", "./attestation.js", "./badges.js", "./connexion.js", "./contenus.js", "./crypto_ns.js", "./donnees.js", "./eval.js", "../identifiants.js", "./img/armoiries_logo.jpg", "./img/banque_mondiale_logo.png", "./img/icone-192.png", "./img/icone-32.png", "./img/icone-512.png", "./img/icone.ico", "./img/logo-maletyon.png", "./img/logo-ndap-sukulu.png", "./img/minas_logo.png", "./img/pfsaie_logo.png", "./img/resuc_logo.png", "./index.html", "./manifest.webmanifest", "./protection-donnees.html", "./qr.js", "../resultats.js", "./sha256.js", "./style.css"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FICHIERS); }).then(function () { return self.skipWaiting(); }));
