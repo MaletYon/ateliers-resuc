@@ -1319,13 +1319,15 @@
       '</p><p class="petit doux">Connecté le ' + dateFr(U.ouvert) + ". Fermer l'onglet vous déconnecte.</p>" +
       '<div class="actions"><a class="btn petit second" href="#/deconnexion">Se déconnecter</a></div></div>';
     if (DEMO) h += carteInscription();
-    if (!DEMO && window.NS_CHANGER_MDP) h += '<h2>Changer mon mot de passe</h2><div class="carte"><form id="f-mdp" autocomplete="off">' +
+    if (!DEMO && window.NS_CHANGER_MDP) h += '<h2>Changer mon mot de passe</h2><div class="carte">' +
+      '<p class="message avert"><strong>À savoir avant de changer.</strong> Le nouveau mot de passe ne vaut que sur l\'appareil et dans le navigateur où vous l\'avez changé. Sur un autre appareil ou dans un autre navigateur, c\'est toujours le mot de passe remis par votre formateur qui ouvre votre compte. Si vous videz ce navigateur, le nouveau mot de passe est perdu.</p>' +
+      (window.NS_MDP_LOCAL && window.NS_MDP_LOCAL() ? '<p class="petit">Vous avez déjà changé votre mot de passe sur cet appareil.</p>' : "") +
+      '<form id="f-mdp" autocomplete="off">' +
       '<label class="champ">Mot de passe actuel<input type="password" id="mdp-ancien" autocomplete="current-password" required></label>' +
       '<label class="champ">Nouveau mot de passe (8 caractères au moins)<input type="password" id="mdp-nouveau" autocomplete="new-password" minlength="8" required></label>' +
       '<label class="champ">Confirmer le nouveau mot de passe<input type="password" id="mdp-confirme" autocomplete="new-password" minlength="8" required></label>' +
       '<div class="actions"><button class="btn" type="submit">Changer le mot de passe</button></div></form><p id="msg-mdp"></p>' +
-      '<p class="petit doux">Le nouveau mot de passe vaut sur cet appareil et dans ce navigateur. Vos résultats restent lisibles. ' +
-      "Sur un autre appareil, le mot de passe remis par le formateur reste valable" + (window.NS_MDP_LOCAL && window.NS_MDP_LOCAL() ? ". Vous avez déjà changé votre mot de passe sur cet appareil." : ".") + "</p></div>";
+      '<p class="petit doux">Vos résultats restent lisibles après le changement. Le mode d\'emploi, rubrique « Changer son mot de passe », reprend ces explications.</p></div>';
     if (CFG.protection_donnees && (!DEMO || CFG.protection_donnees.demo)) h += '<h2>Vos données personnelles</h2><div class="carte"><p>' + (S.consentement && S.consentement.accord ? "Consentement donné le " + dateFr(S.consentement.date) + " (note version " + esc(S.consentement.version) + ")." : "Aucun consentement enregistré.") +
       (C.protection_donnees_lien ? ' <a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Lire la note d\'information</a>' : "") + '</p>' + (CFG.protection_donnees.avertissement_retrait ? '<p class="message avert">' + esc(CFG.protection_donnees.avertissement_retrait) + '</p>' : "") + '<p class="petit doux">Vous pouvez retirer votre consentement à tout moment, sans vous justifier. La plateforme vous sera alors fermée ; écrivez à ' + esc(CFG.protection_donnees.contact || "votre formateur") + " pour demander la suppression de votre compte.</p>" +
       '<div class="actions"><button class="btn petit second" id="cd-retirer" type="button">Retirer mon consentement</button></div></div>';
@@ -1346,7 +1348,7 @@
       ev.preventDefault();
       var n = $("mdp-nouveau").value;
       if (n !== $("mdp-confirme").value) { message("msg-mdp", "Les deux saisies du nouveau mot de passe diffèrent.", "ko"); return; }
-      try { await window.NS_CHANGER_MDP($("mdp-ancien").value, n); $("f-mdp").reset(); message("msg-mdp", "Mot de passe changé. Utilisez-le à votre prochaine connexion sur cet appareil.", "ok"); }
+      try { await window.NS_CHANGER_MDP($("mdp-ancien").value, n); $("f-mdp").reset(); message("msg-mdp", "Mot de passe changé. Utilisez-le à votre prochaine connexion sur cet appareil. Ailleurs, le mot de passe remis par votre formateur reste valable.", "ok"); }
       catch (e) { message("msg-mdp", "Changement refusé : " + e.message + ".", "ko"); }
     };
     if ($("cd-retirer")) $("cd-retirer").onclick = async function () {
