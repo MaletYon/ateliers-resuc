@@ -1244,7 +1244,8 @@
   // cours.yaml « ressources » : le livre du cours, les documents et les présentations en PDF,
   // chacun à lire en ligne (nouvel onglet) ou à télécharger. Les fichiers scellés sont déchiffrés à la volée.
   function vueRessources() {
-    var R = C.ressources || [], groupes = [];
+    // une ressource marquée « ateliers » n'apparaît qu'aux participants de ces ateliers ; un compte sans atelier (test, formateur) voit tout
+    var R = (C.ressources || []).filter(function (r) { return !r.ateliers || !U.atelier || r.ateliers.indexOf(U.atelier) >= 0; }), groupes = [];
     R.forEach(function (r) { if (groupes.indexOf(r.groupe) < 0) groupes.push(r.groupe); });
     var h = "<h1>Ressources du cours</h1><p class=\"doux\">Chaque ressource s'ouvre dans un nouvel onglet avec <strong>Lire en ligne</strong>. " +
       "<strong>Télécharger</strong> l'enregistre sur votre appareil, pour la consulter hors connexion.</p>";
@@ -1318,6 +1319,13 @@
       '</p><p class="petit doux">Connecté le ' + dateFr(U.ouvert) + ". Fermer l'onglet vous déconnecte.</p>" +
       '<div class="actions"><a class="btn petit second" href="#/deconnexion">Se déconnecter</a></div></div>';
     if (DEMO) h += carteInscription();
+    if (!DEMO && window.NS_CHANGER_MDP) h += '<h2>Changer mon mot de passe</h2><div class="carte"><form id="f-mdp" autocomplete="off">' +
+      '<label class="champ">Mot de passe actuel<input type="password" id="mdp-ancien" autocomplete="current-password" required></label>' +
+      '<label class="champ">Nouveau mot de passe (8 caractères au moins)<input type="password" id="mdp-nouveau" autocomplete="new-password" minlength="8" required></label>' +
+      '<label class="champ">Confirmer le nouveau mot de passe<input type="password" id="mdp-confirme" autocomplete="new-password" minlength="8" required></label>' +
+      '<div class="actions"><button class="btn" type="submit">Changer le mot de passe</button></div></form><p id="msg-mdp"></p>' +
+      '<p class="petit doux">Le nouveau mot de passe vaut sur cet appareil et dans ce navigateur. Vos résultats restent lisibles. ' +
+      "Sur un autre appareil, le mot de passe remis par le formateur reste valable" + (window.NS_MDP_LOCAL && window.NS_MDP_LOCAL() ? ". Vous avez déjà changé votre mot de passe sur cet appareil." : ".") + "</p></div>";
     if (CFG.protection_donnees && (!DEMO || CFG.protection_donnees.demo)) h += '<h2>Vos données personnelles</h2><div class="carte"><p>' + (S.consentement && S.consentement.accord ? "Consentement donné le " + dateFr(S.consentement.date) + " (note version " + esc(S.consentement.version) + ")." : "Aucun consentement enregistré.") +
       (C.protection_donnees_lien ? ' <a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Lire la note d\'information</a>' : "") + '</p>' + (CFG.protection_donnees.avertissement_retrait ? '<p class="message avert">' + esc(CFG.protection_donnees.avertissement_retrait) + '</p>' : "") + '<p class="petit doux">Vous pouvez retirer votre consentement à tout moment, sans vous justifier. La plateforme vous sera alors fermée ; écrivez à ' + esc(CFG.protection_donnees.contact || "votre formateur") + " pour demander la suppression de votre compte.</p>" +
       '<div class="actions"><button class="btn petit second" id="cd-retirer" type="button">Retirer mon consentement</button></div></div>';
@@ -1334,6 +1342,13 @@
       ", version " + esc(D.version) + " du " + esc(D.genere) + ". " + EVALS.length + " évaluations. Vos sessions sont chiffrées sur cet appareil avec votre clé personnelle." +
       "<br>" + esc(C.pied) + "</div>";
     cadre("parametres", h);
+    if ($("f-mdp")) $("f-mdp").onsubmit = async function (ev) {
+      ev.preventDefault();
+      var n = $("mdp-nouveau").value;
+      if (n !== $("mdp-confirme").value) { message("msg-mdp", "Les deux saisies du nouveau mot de passe diffèrent.", "ko"); return; }
+      try { await window.NS_CHANGER_MDP($("mdp-ancien").value, n); $("f-mdp").reset(); message("msg-mdp", "Mot de passe changé. Utilisez-le à votre prochaine connexion sur cet appareil.", "ok"); }
+      catch (e) { message("msg-mdp", "Changement refusé : " + e.message + ".", "ko"); }
+    };
     if ($("cd-retirer")) $("cd-retirer").onclick = async function () {
       if (!confirm("Retirer votre consentement ?\n\n" + (CFG.protection_donnees.avertissement_retrait ? CFG.protection_donnees.avertissement_retrait + "\n\n" : "") + "La plateforme vous sera fermée et vous serez déconnecté.")) return;
       S.consentement = { accord: false, version: CFG.protection_donnees.version, date: maintenant() }; (S.consentements = S.consentements || []).push(S.consentement);

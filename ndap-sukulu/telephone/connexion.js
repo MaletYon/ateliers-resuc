@@ -76,9 +76,42 @@
       location.hash = "#/accueil"; location.reload();
     };
     var s = document.createElement("script");
-    s.src = C.mode === "evaluation" ? "eval.js?v=202612041847" : "app.js?v=202612041847";   // évaluation sans corrigé, ou révision
+    s.src = C.mode === "evaluation" ? "eval.js?v=202612041859" : "app.js?v=202612041859";   // évaluation sans corrigé, ou révision
     document.body.appendChild(s);
   }
+
+  // Mot de passe changé par le participant (Paramètres) : sur cet appareil, un nouveau sel et un nouveau
+  // vérificateur protègent ses clés personnelles d'origine, rechiffrées avec le nouveau mot de passe.
+  // Ses résultats restent lisibles. Ailleurs, le mot de passe remis par le formateur reste valable.
+  var CLE_MDP = "ndap-sukulu-mdp:" + C.code + ":";
+  function mdpLocal(id, compte) {
+    try { var o = JSON.parse(localStorage.getItem(CLE_MDP + id)); return o && compte && o.vc === compte.v ? o : null; } catch (e) { return null; }
+  }
+  async function ouvrirCompte(id, compte, mdp) {
+    var o = mdpLocal(id, compte);
+    if (o) {
+      var k2 = await K.clesEtudiant(mdp, o.s, I.iter);
+      if (k2.verificateur !== o.v) throw new Error("refus");
+      var w = await K.dechiffrer(k2.aes, o.w);
+      return { aesBrut: w.aes, macBrut: w.mac, profil: w.profil, cc: w.cc };
+    }
+    var k = await K.clesEtudiant(mdp, compte ? compte.s : K.b64(new Uint8Array(16)), I.iter);
+    if (!compte || k.verificateur !== compte.v) throw new Error("refus");
+    var profil = compte.d && !compte.p.ct ? compte.p : await K.dechiffrer(k.aes, compte.p);
+    return { aesBrut: k.aesBrut, macBrut: k.macBrut, profil: profil, cc: compte.k ? (await K.dechiffrer(k.aes, compte.k)).k : null };
+  }
+  window.NS_CHANGER_MDP = async function (ancien, nouveau) {
+    var u = window.NS_UTILISATEUR, compte = u && I.comptes[u.id];
+    if (!compte || compte.d) throw new Error("ce compte ne permet pas de changer de mot de passe");
+    if (String(nouveau || "").length < 8) throw new Error("le nouveau mot de passe doit compter au moins 8 caractères");
+    var o;
+    try { o = await ouvrirCompte(u.id, compte, ancien); } catch (e) { throw new Error("mot de passe actuel incorrect"); }
+    var sel = K.nouveauSel(), k = await K.clesEtudiant(nouveau, sel, I.iter);
+    var w = await K.chiffrer(k.aes, { aes: o.aesBrut, mac: o.macBrut, profil: o.profil, cc: o.cc || u.cc || null });
+    localStorage.setItem(CLE_MDP + u.id, JSON.stringify({ vc: compte.v, s: sel, v: k.verificateur, w: w, date: new Date().toISOString() }));
+    return true;
+  };
+  window.NS_MDP_LOCAL = function () { var u = window.NS_UTILISATEUR; return !!(u && mdpLocal(u.id, I.comptes[u.id])); };
 
   function echecs() { try { return JSON.parse(localStorage.getItem(CLE_ECHECS)) || { n: 0, t: 0 }; } catch (e) { return { n: 0, t: 0 }; } }
   function noterEchec() { var e = echecs(); e.n++; e.t = Date.now(); try { localStorage.setItem(CLE_ECHECS, JSON.stringify(e)); } catch (x) {} return e; }
@@ -113,14 +146,12 @@
       var mat = document.getElementById("mat").value, mdp = document.getElementById("mdp").value;
       try {
         var id = await K.idCompte(C.code, mat), compte = I.comptes[id];
-        // même calcul que le compte existe ou non, pour ne pas révéler les matricules inscrits
-        var k = await K.clesEtudiant(mdp, compte ? compte.s : K.b64(new Uint8Array(16)), I.iter);
-        if (!compte || k.verificateur !== compte.v) throw new Error("refus");
-        // le compte de démonstration a un profil en clair (rien de personnel) ; les autres sont chiffrés
-        var profil = compte.d && !compte.p.ct ? compte.p : await K.dechiffrer(k.aes, compte.p);
-        var u = { id: id, v: compte.v, matricule: profil.matricule, nom: profil.nom, prenom: profil.prenom,
-                  aes: k.aesBrut, mac: k.macBrut, ouvert: new Date().toISOString(), demo: !!compte.d };
-        if (D.scelle) u.cc = (await K.dechiffrer(k.aes, compte.k)).k;
+        // même calcul que le compte existe ou non, pour ne pas révéler les matricules inscrits ;
+        // un mot de passe changé sur cet appareil (Paramètres) remplace celui remis par le formateur
+        var o = await ouvrirCompte(id, compte, mdp), profil = o.profil;
+        var u = { id: id, v: compte.v, matricule: profil.matricule, nom: profil.nom, prenom: profil.prenom, atelier: profil.atelier || "",
+                  aes: o.aesBrut, mac: o.macBrut, ouvert: new Date().toISOString(), demo: !!compte.d };
+        if (D.scelle) u.cc = o.cc;
         try { sessionStorage.setItem(CLE_SESSION, JSON.stringify(u)); localStorage.removeItem(CLE_ECHECS); } catch (e) {}
         demarrer(u);
       } catch (e) {

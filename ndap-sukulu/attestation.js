@@ -104,8 +104,8 @@
     window.NS_VOCAB_ACTIF = true;
     var sg = V.lab, pl = V.labs || V.lab.replace(/^(\S+)/, "$1s").replace(/ (\S+)$/, " $1s");
     var maj = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
-    var R = [[/Laboratoires réalisés/g, maj(pl) + " réalisés"], [/\bLabs\b/g, maj(pl)], [/\blabs\b/g, pl], [/\bLab\b/g, maj(sg)], [/\blab\b/g, sg]];
-    var conv = function (t) { if (!t || !/[Ll]ab/.test(t)) return t; t = t.replace(/Trace Labs/g, "Trace\u0001"); R.forEach(function (r) { t = t.replace(r[0], r[1]); }); return t.replace(/Trace\u0001/g, "Trace Labs"); };
+    var R = [[/\b([A-Z]+)-LAB-(\d+)/g, "$1-CP-$2"], [/\bLAB(\d{2})\b/g, "CP$1"], [/Laboratoires réalisés/g, maj(pl) + " réalisés"], [/\bLabs\b/g, maj(pl)], [/\blabs\b/g, pl], [/\bLab\b/g, maj(sg)], [/\blab\b/g, sg]];
+    var conv = function (t) { if (!t || !/[Ll]ab|LAB/.test(t)) return t; t = t.replace(/Trace Labs/g, "Trace\u0001"); R.forEach(function (r) { t = t.replace(r[0], r[1]); }); return t.replace(/Trace\u0001/g, "Trace Labs"); };
     window.NS_VOCAB = conv;
     var SAUT = { SCRIPT: 1, STYLE: 1, TEXTAREA: 1, INPUT: 1, CODE: 1, PRE: 1 };
     function traiter(n) {
