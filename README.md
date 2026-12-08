@@ -11,7 +11,7 @@ Deux ateliers de deux jours, deux parcours sur la plateforme :
 | Parcours | Atelier | Public |
 |---|---|---|
 | CENTRAL | Yaoundé, 9 et 10 décembre 2026 | Cadres du ST-RESUC et administrateurs du SIG |
-| REGIONAL | Mbankomo (14 et 15 décembre), Bafoussam (17 et 18 décembre), Garoua (22 et 23 décembre) | Chefs de CESO, points focaux et superviseurs |
+| REGIONAL | Garoua (15 et 16 décembre), Bafoussam (21 et 22 décembre), Mbankomo (28 et 29 décembre) | Chefs de CESO, points focaux et superviseurs |
 
 Toute la formation reste ouverte. Seuls les chapitres du parcours comptent pour les badges et le certificat de parcours validé.
 
