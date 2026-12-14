@@ -10,12 +10,12 @@ Deux ateliers de deux jours, deux parcours sur la plateforme :
 
 | Parcours | Atelier | Public |
 |---|---|---|
-| CENTRAL | Yaoundé, 9 et 10 décembre 2026 | Cadres du ST-RESUC et administrateurs du SIG |
+| CENTRAL | Yaoundé, 9 et 10 décembre 2026 | Cadres de l'UGO-RESUC et administrateurs du SIG |
 | REGIONAL | Garoua (15 et 16 décembre), Bafoussam (21 et 22 décembre), Mbankomo (28 et 29 décembre) | Chefs de CESO, points focaux et superviseurs |
 
 Toute la formation reste ouverte. Seuls les chapitres du parcours comptent pour les badges et le certificat de parcours validé.
 
-**Accès réservé.** Le contenu ne s'ouvre qu'avec l'identifiant et le mot de passe remis par le Secrétariat technique du RESUC.
+**Accès réservé.** Le contenu ne s'ouvre qu'avec l'identifiant et le mot de passe remis par l'Unité de gestion opérationnelle du RESUC.
 
 | Utilisation | Adresse |
 |---|---|
