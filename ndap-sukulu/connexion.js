@@ -118,6 +118,8 @@
   }
 
   async function demarrer(u) {
+    // Classe parallèle : le profil du compte porte sa propre période (année, semestre), qui remplace celle du fichier.
+    if (u.periode && u.periode.annee) I.periode = u.periode;
     await desceller(u);
     window.NS_UTILISATEUR = u;
     window.NS_DECONNEXION = function () {
@@ -125,7 +127,7 @@
       location.hash = "#/accueil"; location.reload();
     };
     var s = document.createElement("script");
-    s.src = C.mode === "evaluation" ? "eval.js?v=202612042105" : "app.js?v=202612042105";   // évaluation sans corrigé, ou révision
+    s.src = C.mode === "evaluation" ? "eval.js?v=202612272044" : "app.js?v=202612272044";   // évaluation sans corrigé, ou révision
     if (LANGUE !== "fr" && C.mode === "evaluation") s.src = s.src.replace("/eval.js", "/eval_" + LANGUE + ".js");
     document.body.appendChild(s);
   }
@@ -183,7 +185,7 @@
     page('<div class="carte">' + choixLangue() + '<h1 style="margin-top:0">Connexion</h1>' +
       '<p class="petit doux">' + esc(C.sigle) + " · " + esc(C.titre) +
       (I.periode ? "<br>Classe " + esc(I.periode.annee) + " · " + esc(I.periode.semestre) : "") +
-      ".<br>Saisissez le matricule et le mot de passe remis par votre enseignant.</p>" +
+      ".<br>Saisissez le matricule et le mot de passe remis par " + (C.vocabulaire ? "votre formateur.</p>" : "votre enseignant.</p>") +
       '<form id="f-cnx" autocomplete="on"><label class="champ">Matricule<input id="mat" autocomplete="username" autocapitalize="characters" required></label>' +
       '<label class="champ">Mot de passe<input type="password" id="mdp" autocomplete="current-password" required></label>' +
       '<div class="actions"><button class="btn" type="submit" id="ok">Se connecter</button></div></form>' +
@@ -210,7 +212,8 @@
         // un mot de passe changé sur cet appareil (Paramètres) remplace celui remis par le formateur
         var o = await ouvrirCompte(id, compte, mdp), profil = o.profil;
         var u = { id: id, v: compte.v, matricule: profil.matricule, nom: profil.nom, prenom: profil.prenom, atelier: profil.atelier || "",
-                  aes: o.aesBrut, mac: o.macBrut, ouvert: new Date().toISOString(), demo: !!compte.d };
+                  aes: o.aesBrut, mac: o.macBrut, ouvert: new Date().toISOString(), demo: !!compte.d,
+                  periode: o.profil.periode || null, classe: o.profil.classe || "" };
         if (D.scelle) u.cc = o.cc;
         try { sessionStorage.setItem(CLE_SESSION, JSON.stringify(u)); localStorage.removeItem(CLE_ECHECS); } catch (e) {}
         // langue du compte : si elle diffère de celle de la page, on recharge (la session reste ouverte)
@@ -234,6 +237,12 @@
   }
   if (!K || !K.disponible) {
     page('<div class="carte"><h1 style="margin-top:0">Navigateur incompatible</h1><p>Ce navigateur ne fournit pas la cryptographie nécessaire (WebCrypto). Utilisez Edge, Chrome ou Firefox récents.</p></div>');
+    return;
+  }
+  // Serveur de l'entité (ns_serveur.js) : le compte est vérifié par le serveur, qui renvoie le profil et les clés du compte.
+  // identifiants.js ne contient alors aucun compte (rien à attaquer hors ligne).
+  if (window.NS_SERVEUR && window.NS_SERVEUR_CONNEXION && I && I.serveur) {
+    window.NS_SERVEUR_CONNEXION({ formulaire: formulaire, demarrer: demarrer, langueCompte: langueCompte, langue: LANGUE, cleLangue: CLE_LANGUE });
     return;
   }
   if (!I || I.format !== "ndap-sukulu-identifiants" || I.cours !== C.code || !I.comptes) {

@@ -24,6 +24,12 @@
   var CLE = "ndap-sukulu-eval:" + C.code + ":" + U.id;
   var main = document.getElementById("app");
   var S = null, CLES = null, ACTIVE = null, CHRONO = null, SAUVE = null;
+  // Serveur de l'entité (ns_serveur.js, 27/12/2026) : tirage, chronomètre, décompte des tentatives et correction faits par le
+  // serveur ; la progression (chiffrée par les clés du compte) y est gardée et rechargée depuis n'importe quel navigateur.
+  var SRV = window.NS_SERVEUR && window.NS_SRV && !DEMO ? window.NS_SRV : null;
+  var DECALAGE = 0;          // horloge du serveur moins horloge de l'appareil (ms)
+  var CORR_SRV = {};         // corrections renvoyées par le serveur après remise : id de question -> { r, e }
+  function horloge() { return Date.now() + DECALAGE; }
   // Badges de chapitre (badges.js) et mode d'emploi (aide.js). « badges: false » dans cours.yaml les coupe.
   var B = window.NS_BADGES, AIDE = window.NS_AIDE;
   var BADGES_ACTIFS = !!B && CFG.badges !== false;
@@ -36,6 +42,9 @@
   var ACAD = CFG.academique || null;
   var FC = CFG.formation_continue || (ACAD ? { seuil: ACAD.seuil || CFG.seuil || 60, periode: "tout", releve: true, labs: false } : null);
   var SEUIL_FC = FC ? (FC.seuil || CFG.seuil || 70) : 70;
+  // formation_continue.tentatives (ex. 2, Cyber-RCI) : nombre de tentatives limité ; sans cette clé, illimitées.
+  var FC_LIM = !!FC && !ACAD && +FC.tentatives > 0;
+  var TXT_TENT_FC = FC_LIM ? "Chaque évaluation se passe " + FC.tentatives + " fois au plus et chaque tentative est enregistrée dans « Ma progression », avec son score. " : "Les tentatives sont illimitées : chacune est enregistrée dans « Ma progression », avec son score. ";
   // formation_continue.releve: false (RESUC, OPJ-APJ) : pas de relevé annuel, seulement « Ma progression » détaillée.
   var RELEVE_FC = !!FC && FC.releve !== false;
   // Labs des formations continues : remis au formateur (fichier de synthèse), corrigés sur son poste,
@@ -99,11 +108,55 @@
   async function charger() {
     CLES = await K.importerCles(U.aes, U.mac);
     var brut = null; try { brut = JSON.parse(localStorage.getItem(CLE)); } catch (e) {}
-    S = brut ? await K.dechiffrer(CLES.aes, brut) : { version: 1, sessions: [], exports: [] };
+    var local = null;
+    if (brut) { try { local = await K.dechiffrer(CLES.aes, brut); } catch (e) { if (!SRV) throw e; } }
+    S = local || { version: 1, sessions: [], exports: [] };
+    if (SRV) {
+      // progression gardée sur le serveur : la plus récente des deux est reprise telle quelle
+      try {
+        var e = await SRV.lireEtat();
+        if (e && e.boite) {
+          var distant = await K.dechiffrer(CLES.aes, e.boite);
+          if (!local || (distant.maj || "") >= (local.maj || "")) S = distant;
+        }
+      } catch (x) { /* serveur injoignable : la copie de cet appareil sert */ }
+      await reconcilier();
+    }
   }
-  async function sauver() {
+  async function sauver(tout_de_suite) {
+    S.maj = new Date(horloge()).toISOString();
     var boite = await K.chiffrer(CLES.aes, S);
-    try { localStorage.setItem(CLE, JSON.stringify(boite)); } catch (e) { alert("Enregistrement impossible sur cet appareil : " + e.message); }
+    try { localStorage.setItem(CLE, JSON.stringify(boite)); } catch (e) { if (!SRV) alert("Enregistrement impossible sur cet appareil : " + e.message); }
+    if (SRV) SRV.ecrireEtat(boite, tout_de_suite === true);
+  }
+  // Tentatives tenues par le serveur : elles remplacent celles de l'appareil (aucune ne peut naître ni disparaître ici).
+  function depuisServeur(t) {
+    var s = S.sessions.filter(function (x) { return x.srv === t.tid; })[0];
+    if (!s) {
+      s = { sid: "srv" + t.tid.replace(/[^A-Za-z0-9]/g, ""), srv: t.tid, reponses: {}, journal: [] };
+      S.sessions.push(s);
+    }
+    s.eval = t.eval; s.type = t.type; s.ch = t.ch; s.tentative = t.n; s.duree = t.duree; s.debut = t.debut; s.echeance = t.echeance;
+    s.questions = t.questions; s.statut = t.statut; s.motif = t.motif; s.fin = t.fin;
+    if (t.statut !== "en_cours") { s.reponses = t.reponses || {}; s.score = t.score; s.periode = periode(t.fin || t.debut); }
+    if (t.rapide) s.rapide = true;
+    if (typeof t.sorties === "number") s.sorties = t.sorties;
+    if (t.corrige) Object.keys(t.corrige).forEach(function (k) { CORR_SRV[k] = t.corrige[k]; });
+    return s;
+  }
+  async function reconcilier() {
+    var r = await SRV.etat().catch(function () { return null; });
+    if (!r) return;
+    if (r.maintenant) DECALAGE = Date.parse(r.maintenant) - Date.now();
+    var ids = {};
+    r.tentatives.forEach(function (t) { ids[t.tid] = 1; depuisServeur(t); });
+    // tentatives notées faites sur l'appareil avant la correction par le serveur : rangées, sans être comptées
+    var garder = [];
+    S.sessions.forEach(function (x) {
+      if ((x.type === "fiche" || x.type === "examen") && !(x.srv && ids[x.srv])) (S.avant_serveur = S.avant_serveur || []).push(x);
+      else garder.push(x);
+    });
+    S.sessions = garder;
   }
   function sauverBientot() { clearTimeout(SAUVE); SAUVE = setTimeout(sauver, 400); }
   function journal(s, evt) { (s.journal = s.journal || []).push({ t: maintenant(), e: evt }); }
@@ -113,7 +166,7 @@
 
   // Sessions dont l'échéance est passée hors de l'application : abandonnées, non remises.
   function verifierEcheances() {
-    var t = Date.now(), change = false;
+    var t = horloge(), change = false;
     S.sessions.forEach(function (s) {
       if (s.statut === "en_cours" && Date.parse(s.echeance) <= t && s !== ACTIVE) {
         s.statut = "abandonnee"; s.motif = "delai"; s.fin = s.echeance; journal(s, "close : délai échu hors session"); change = true;
@@ -566,6 +619,7 @@
     return CLES_CORR;
   }
   async function corrige(q) {
+    if (CORR_SRV[q.id]) return CORR_SRV[q.id];
     if (q.r != null) return { r: q.r, e: q.expl };
     if (!q.x || !q.x.g) return null;
     var k = (await clesCorrige())[q.x.g]; if (!k) return null;
@@ -627,7 +681,7 @@
     var qr = window.qrcode ? (function () { var q = window.qrcode(0, "M"); q.addData(qrTxt, "Byte"); q.make(); return q.createSvgTag({ cellSize: 3, margin: 0, scalable: true }); })() : "";
     var dt = function (t) { return new Date(t).toLocaleDateString("fr-FR"); };
     var h = '<style id="style-rel">' + STYLE_REL + "</style>" +
-      '<div class="rel-outils"><button class="btn" id="rel-pdf" type="button">Télécharger en PDF</button><a class="btn second" href="#/progression">Ma progression</a></div>' +
+      '<div class="rel-outils"><button class="btn" id="rel-pdf" type="button">' + (DEMO ? "Télécharger en PDF" : "Télécharger le PDF et le fichier des fiches et examens") + '</button><a class="btn second" href="#/progression">Ma progression</a></div>' +
       '<div class="rel"><div class="rel-haut">' + (C.logo_pied ? '<img src="img/' + esc(C.logo_pied) + '" alt="">' : "") +
       "<div><p>" + esc((C.pied || "").split(" · ").slice(2, 4).join(" · ")) + "</p><h1>RELEVÉ DE NOTES SEMESTRIEL" + (Sm.provisoire ? " (PROVISOIRE)" : "") + "</h1><h2>" + esc(C.titre) + " · UE " + esc(C.code) + " · " + esc(per) + "</h2></div>" +
       '<img class="rel-my" src="img/logo-maletyon.png" alt=""></div>' +
@@ -653,7 +707,16 @@
       "Le QR code reprend le matricule, la période, la note du semestre et une empreinte du relevé (" + emp + ").</div></div></div>";
     cadre("resultats", h);
     document.body.classList.add("mode-rel");
-    $("rel-pdf").onclick = function () { window.print(); };
+    $("rel-pdf").onclick = async function () {
+      var fin = S.sessions.filter(function (s) { return s.statut !== "en_cours" && s.type !== "lab"; }), bouton = this;
+      if (!DEMO && fin.length) {
+        bouton.disabled = true;
+        try { await exporter(fin, "_fiches_examens"); }
+        catch (e) { alert("Le fichier pour l'enseignant n'a pas pu être créé : " + e.message); }
+        bouton.disabled = false;
+      }
+      window.print();
+    };
   }
 
   // Attestations : une par partie, remise à la clôture de la partie (fin des essais), niveaux alignés sur les badges
@@ -701,7 +764,7 @@
       "par votre nom, votre établissement et votre matricule.</p>" +
       '<div class="actions"><a class="btn" href="' + esc(K.lienInscription(C)) + '">Demander mon inscription</a></div></div>';
   }
-  function epuise(e, ss) { if (ACAD) return ss.length >= e.tentatives || (e.type !== "lab" && estClose(e)); return !DEMO && !FC && ss.length >= e.tentatives; }
+  function epuise(e, ss) { if (ACAD) return ss.length >= e.tentatives || (e.type !== "lab" && estClose(e)); return !DEMO && (!FC || FC_LIM) && ss.length >= e.tentatives; }
   function etiquetteStatut(s) {
     if (s.statut === "remise") return '<span class="etiquette ok">remise' + (s.motif === "temps" ? " (temps écoulé)" : "") + "</span>";
     if (s.statut === "abandonnee") return '<span class="etiquette ko">abandonnée, non remise</span>';
@@ -718,7 +781,7 @@
     if (ec) {
       var ev = evParId[ec.eval];
       h += '<div class="carte" style="border-left:4px solid var(--avert)"><h3 style="margin-top:0">Session en cours : ' + esc(ev ? ev.titre : ec.eval) + "</h3>" +
-        "<p>Tentative " + ec.tentative + ", commencée le " + dateFr(ec.debut) + ". Il vous reste <strong>" + reste((Date.parse(ec.echeance) - Date.now()) / 1000) +
+        "<p>Tentative " + ec.tentative + ", commencée le " + dateFr(ec.debut) + ". Il vous reste <strong>" + reste((Date.parse(ec.echeance) - horloge()) / 1000) +
         "</strong> (échéance à " + heure(ec.echeance) + "). Passé ce délai, la session sera close sans être remise.</p>" +
         '<div class="actions"><a class="btn" href="#/session/' + esc(ec.sid) + '">Reprendre</a></div></div>';
     }
@@ -728,7 +791,7 @@
     var aExporter = S.sessions.filter(function (s) { return s.statut !== "en_cours" && !s.exporte && (!FC || s.type === "lab"); }).length;
     if (aExporter && !DEMO && FC) h += '<p class="message avert">' + aExporter + ' lab(s) terminé(s) pas encore exporté(s). <a href="#/remises">Exporter le fichier à remettre au formateur</a>.</p>';
     if (aExporter && !DEMO && !FC) h += '<p class="message avert">' + aExporter + ' session(s) terminée(s) pas encore exportée(s). <a href="#/remises">Exporter mon fichier de synthèse</a>.</p>';
-    h += ACAD ? introAcad() : FC ? '<p class="petit doux">Chaque évaluation est minutée. Les tentatives sont illimitées : chacune est enregistrée dans « Ma progression », avec son score. ' +
+    h += ACAD ? introAcad() : FC ? '<p class="petit doux">Chaque évaluation est minutée. ' + TXT_TENT_FC +
       (FC.periode === "trimestre" ? "Pour chaque trimestre, votre meilleure tentative est retenue. " : "Votre meilleure tentative est retenue. ") +
       "La correction s'affiche dès la fin de chaque fiche et votre tableau de bord se met à jour aussitôt. Rien n'est à remettre. " +
       "Un module est atteint quand la moyenne de ses fiches atteint " + SEUIL_FC + " %." + (labsFC() ? " Les labs se remettent au formateur depuis « Mes labs à remettre » : sa note s'affiche dans « Ma progression » dès que vous importez sa correction." : "") + "</p>" : DEMO ? '<p class="petit doux">Chaque évaluation est minutée ; le compte de démonstration a des tentatives illimitées. ' +
@@ -746,7 +809,7 @@
             ec ? '<span class="doux petit">une autre session est en cours</span>' :
             '<a class="btn petit" href="#/commencer/' + esc(e.id) + '">Commencer</a>';
           if (C.revision && C.revision[e.ch] && e.type === "fiche") bouton = '<a class="btn petit second" href="' + esc(C.revision[e.ch]) + '" target="_blank" rel="noopener" title="' + (C.revision_type === "livre" ? "Ouvrir le guide à la page du chapitre" : "Ouvrir les diapositives du module") + '">Réviser</a> ' + bouton;
-          return "<tr><td>" + esc(e.titre) + "</td><td>" + e.duree + " min</td><td>" + ss.length + (DEMO || FC ? "" : " / " + e.tentatives) + "</td><td>" +
+          return "<tr><td>" + esc(e.titre) + "</td><td>" + e.duree + " min</td><td>" + ss.length + (DEMO || (FC && !FC_LIM) ? "" : " / " + e.tentatives) + "</td><td>" +
             (der ? etiquetteStatut(der) + (FC && meilleur(e.id, periode()) != null ? ' <span class="petit">meilleur ' + meilleur(e.id, periode()) + " %</span>" : "") : '<span class="doux">non commencée</span>') + '</td><td style="white-space:nowrap">' + bouton + "</td></tr>";
         }).join("") + "</tbody></table></div>";
     });
@@ -774,9 +837,20 @@
     if (ACAD && !corrigeDisponible(ev)) { alert("Compte de démonstration : seul le prologue est noté. Les chapitres et les examens sont réservés aux étudiants inscrits."); return (location.hash = "#/accueil"); }
     if (ACAD && ev.type === "examen" && !examOuvert(partieDe(ev))) { alert("L'examen de la partie s'ouvre quand tous ses chapitres sont clos."); return (location.hash = "#/accueil"); }
     var n = ss.length + 1;
-    if (!confirm(ev.titre + "\n\nTentative " + n + (ACAD || !(DEMO || FC) ? " sur " + ev.tentatives : "") + ", durée " + ev.duree + " minutes.\n\n" +
+    if (!confirm(ev.titre + "\n\nTentative " + n + (ACAD || FC_LIM || !(DEMO || FC) ? " sur " + ev.tentatives : "") + ", durée " + ev.duree + " minutes.\n\n" +
       "La minuterie démarre maintenant et ne s'arrête pas, même si vous quittez l'application. " +
-      (ACAD ? "La meilleure de vos tentatives est retenue. Une tentative commencée puis abandonnée compte pour 0." : FC ? "Les tentatives sont illimitées et chacune est enregistrée dans Ma progression." : "Cette tentative sera décomptée même si vous quittez sans enregistrer.") + "\n\nCommencer ?")) return (location.hash = "#/accueil");
+      (ACAD ? "La meilleure de vos tentatives est retenue. Une tentative commencée puis abandonnée compte pour 0." : FC ? (FC_LIM ? "Vous avez droit à " + ev.tentatives + " tentatives et chacune est enregistrée dans Ma progression." : "Les tentatives sont illimitées et chacune est enregistrée dans Ma progression.") : "Cette tentative sera décomptée même si vous quittez sans enregistrer.") + "\n\nCommencer ?")) return (location.hash = "#/accueil");
+    if (SRV && (ev.type === "fiche" || ev.type === "examen")) {
+      var t;
+      try { t = await SRV.demarrer(ev.id); }
+      catch (e) { alert(e.message); return (location.hash = "#/accueil"); }
+      if (t.maintenant) DECALAGE = Date.parse(t.maintenant) - Date.now();
+      var s2 = depuisServeur(t);
+      journal(s2, "début");
+      await sauver(true);
+      location.hash = "#/session/" + s2.sid;
+      return;
+    }
     var debut = new Date();
     var s = { sid: K.b64(crypto.getRandomValues(new Uint8Array(9))).replace(/[+/=]/g, ""), eval: ev.id, type: ev.type, ch: ev.ch,
               tentative: n, duree: ev.duree, debut: debut.toISOString(), echeance: new Date(debut.getTime() + ev.duree * 60000).toISOString(),
@@ -826,6 +900,179 @@
   }
   function nbAttendues(s) { return s.questions ? s.questions.length : (labParId[s.eval] ? labParId[s.eval].controles.length : 0); }
 
+  // Règle du 27/12/2026 : pas de remise avant la moitié du temps prévu (fiche, test, devoir, lab).
+  // Avant ce temps minimal, une fenêtre invite à relire la copie et indique le temps qui reste à attendre.
+  // Le serveur refuse de son côté toute remise anticipée et la consigne dans le journal.
+  function tempsMini(s) { return s.duree ? s.duree * 60 / 2 : 0; }
+  function mmss(x) { x = Math.max(0, Math.ceil(x)); return Math.floor(x / 60) + " min " + ("0" + (x % 60)).slice(-2) + " s"; }
+  function alerteAttente(s, manque) {
+    var f = document.createElement("div");
+    f.setAttribute("style", "position:fixed;inset:0;background:rgba(10,25,45,.6);display:flex;align-items:center;justify-content:center;z-index:9999;padding:1em");
+    f.innerHTML = '<div class="carte" role="alertdialog" aria-modal="true" style="max-width:560px;width:100%;margin:0">' +
+      '<h2 style="margin-top:0">' + esc("Il est trop tôt pour remettre") + "</h2>" +
+      "<p>" + esc("L'évaluation prévoit ") + "<strong>" + s.duree + " min</strong>" + esc(". La remise s'ouvre quand la moitié de ce temps est écoulée, soit après ") +
+      "<strong>" + mmss(tempsMini(s)) + "</strong>.</p>" +
+      "<p>" + esc("Remise possible dans ") + '<strong id="aa-reste"></strong>.</p>' +
+      "<p>" + esc("Profitez de ce temps pour relire votre copie. Reprenez chaque question jusqu'au bout et vérifiez chaque réponse par vous-même.") + "</p>" +
+      "<p>" + esc("Ne vous fiez ni à l'écran ni à la feuille d'un voisin : les questions et l'ordre des réponses changent d'un participant à l'autre et d'une tentative à l'autre.") + "</p>" +
+      (manque > 0 ? "<p><strong>" + manque + "</strong> " + esc("question(s) restent sans réponse.") + "</p>" : "") +
+      '<div class="actions"><button class="btn" type="button" id="aa-relire">' + esc("Relire ma copie") + "</button></div></div>";
+    document.body.appendChild(f);
+    journal(s, "remise demandée avant le temps minimal : relecture proposée");
+    function maj() {
+      var r = tempsMini(s) - (horloge() - Date.parse(s.debut)) / 1000, e = document.getElementById("aa-reste");
+      if (e) e.textContent = mmss(r);
+    }
+    maj(); var tm = setInterval(maj, 1000);
+    f.querySelector("#aa-relire").focus();
+    f.querySelector("#aa-relire").onclick = function () {
+      clearInterval(tm); f.remove(); sauverBientot();
+      var q = document.querySelector("#copie .question, #copie .carte"); if (q) q.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  }
+
+  // ------------------------------------------------------------ verrou d'évaluation (règles du 27/12/2026)
+  // Fiches notées et examens (sessions à questions) : plein écran obligatoire, copier, coller, sélection, clic droit
+  // et impression bloqués, chaque sortie de la page comptée. Avertissement à la 1re et à la 2e sortie,
+  // copie remise d'office à la 3e. Le serveur compte les sorties de son côté et fait foi. Le mode Réviser reste libre.
+  // Les labs (travail sur des pièces hors de la page) ne sont pas verrouillés.
+  var VERROU = null, SORTIES_MAX = 3;
+  function aVerrouiller(s) { return !!(s && s.questions && s.statut === "en_cours"); }
+  function pleinEcranPossible() { return !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen); }
+  function estPleinEcran() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function demanderPleinEcran() {
+    var d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
+    if (!f) return Promise.resolve();
+    try { return Promise.resolve(f.call(d)).catch(function () {}); } catch (e) { return Promise.resolve(); }
+  }
+  function quitterPleinEcran() {
+    try { if (estPleinEcran()) (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}
+  }
+  // Fenêtres du navigateur ouvertes par l'application elle-même (confirm, alert) : elles ne comptent pas comme une sortie.
+  function sansSortie(fn) {
+    if (VERROU) VERROU.pause = true;
+    try { return fn(); } finally { setTimeout(function () { if (VERROU) VERROU.pause = false; }, 400); }
+  }
+  function cacheVerrou(html, bouton, action) {
+    var v = document.getElementById("ns-voile");
+    if (!v) {
+      v = document.createElement("div"); v.id = "ns-voile";
+      v.setAttribute("style", "position:fixed;inset:0;background:#0d2238;display:flex;align-items:center;justify-content:center;z-index:9998;padding:1em");
+      document.body.appendChild(v);
+    }
+    v.innerHTML = '<div class="carte" role="alertdialog" aria-modal="true" style="max-width:600px;width:100%;margin:0">' + html +
+      '<div class="actions"><button class="btn" type="button" id="ns-voile-ok">' + esc(bouton) + "</button></div></div>";
+    v.querySelector("#ns-voile-ok").onclick = action;
+    v.querySelector("#ns-voile-ok").focus();
+  }
+  function oterVoile() { var v = document.getElementById("ns-voile"); if (v) v.remove(); }
+  function reglesVerrou() {
+    return "<ul><li>" + esc("L'évaluation se passe en plein écran.") + "</li><li>" +
+      esc("Copier, coller, sélectionner le texte, le clic droit et l'impression sont désactivés.") + "</li><li>" +
+      esc("Chaque sortie de la page est comptée : autre onglet, autre fenêtre ou application, sortie du plein écran, « Quitter sans enregistrer ».") + "</li><li>" +
+      esc("Un avertissement s'affiche à la 1re et à la 2e sortie. À la 3e sortie, votre copie est remise d'office dans l'état où elle se trouve et signalée au formateur.") + "</li></ul>";
+  }
+  function entrerPleinEcran(s) {
+    oterVoile();
+    return demanderPleinEcran().then(function () {
+      setTimeout(function () { if (VERROU && pleinEcranPossible() && !estPleinEcran()) voileEcran(s); }, 600);
+    });
+  }
+  function voileEcran(s) {
+    cacheVerrou('<h2 style="margin-top:0">' + esc("Évaluation en plein écran") + "</h2>" + reglesVerrou() +
+      (VERROU && VERROU.sorties ? "<p>" + esc("Sorties déjà comptées : ") + "<strong>" + VERROU.sorties + " / " + SORTIES_MAX + "</strong>.</p>" : ""),
+      "Passer en plein écran et continuer", function () { entrerPleinEcran(s); });
+  }
+  function poserVerrou(s) {
+    if (!aVerrouiller(s)) return;
+    VERROU = { s: s, sorties: s.sorties || 0, hors: null, pause: false, envoi: false };
+    document.body.classList.add("ns-verrou");
+    if (pleinEcranPossible() && !estPleinEcran()) voileEcran(s);
+  }
+  function leverVerrou() {
+    if (!VERROU) return;
+    VERROU = null; oterVoile();
+    document.body.classList.remove("ns-verrou");
+    quitterPleinEcran();
+  }
+  async function depart(genre) {
+    var V = VERROU;
+    if (!V || V.pause || V.hors || V.s.statut !== "en_cours") return;
+    V.hors = { t: Date.now(), genre: genre };
+    var s = V.s, n = (V.sorties || 0) + 1;
+    journal(s, "sortie de page (" + genre + ")");
+    if (s.srv && SRV && SRV.sortie) {
+      try { var r = await SRV.sortie(s.srv, genre); if (r && typeof r.sorties === "number") n = r.sorties; } catch (e) {}
+    }
+    V.sorties = n; s.sorties = n; sauverBientot();
+    if (n >= SORTIES_MAX && VERROU === V && s.statut === "en_cours") {
+      V.pause = true;
+      await terminer(s, "remise", "sorties");
+    }
+  }
+  function retour() {
+    var V = VERROU;
+    if (!V || !V.hors) return;
+    var duree = Math.round((Date.now() - V.hors.t) / 1000), s = V.s;
+    V.hors = null;
+    if (s.srv && SRV && SRV.retour) SRV.retour(s.srv, duree).catch(function () {});
+    journal(s, "retour sur la page après " + duree + " s");
+    var n = V.sorties || 0;
+    var titre = n >= SORTIES_MAX - 1 ? "Dernier avertissement" : "Vous avez quitté la page de l'évaluation";
+    var texte = "<p>" + esc("Sortie n° ") + "<strong>" + n + "</strong>" + esc(" sur ") + SORTIES_MAX + esc(" (") + duree + esc(" s hors de la page).") + "</p>" +
+      (n >= SORTIES_MAX - 1 ? "<p><strong>" + esc("À la prochaine sortie, votre copie sera remise d'office dans l'état où elle se trouve et signalée au formateur.") + "</strong></p>" :
+        "<p>" + esc("À la 3e sortie, votre copie sera remise d'office dans l'état où elle se trouve et signalée au formateur.") + "</p>") +
+      "<p>" + esc("Restez sur cette page jusqu'à la remise. Toute sortie est enregistrée avec son heure et sa durée.") + "</p>";
+    cacheVerrou('<h2 style="margin-top:0">' + esc(titre) + "</h2>" + texte,
+      pleinEcranPossible() ? "Revenir en plein écran et continuer" : "Continuer", function () { entrerPleinEcran(s); });
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (!VERROU) return;
+    if (document.visibilityState === "hidden") depart("onglet"); else retour();
+  });
+  window.addEventListener("blur", function () { if (VERROU) setTimeout(function () { if (VERROU && !document.hasFocus()) depart("fenetre"); }, 150); });
+  window.addEventListener("focus", function () { if (VERROU && document.visibilityState === "visible") retour(); });
+  function surPleinEcran() {
+    if (!VERROU || estPleinEcran()) return;
+    if (VERROU.pause) { voileEcran(VERROU.s); return; }
+    depart("plein_ecran").then(function () { if (VERROU && !VERROU.hors) return; if (VERROU) retour(); });
+  }
+  document.addEventListener("fullscreenchange", surPleinEcran);
+  document.addEventListener("webkitfullscreenchange", surPleinEcran);
+  function bloquer(ev) {
+    if (!VERROU) return;
+    var t = ev.target, champ = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA");
+    if (ev.type === "selectstart" && champ) return;
+    ev.preventDefault(); ev.stopPropagation();
+    if (ev.type !== "selectstart" && ev.type !== "dragstart") avisVerrou();
+  }
+  ["copy", "cut", "paste", "contextmenu", "selectstart", "dragstart", "drop"].forEach(function (t) { document.addEventListener(t, bloquer, true); });
+  document.addEventListener("keydown", function (ev) {
+    if (!VERROU) return;
+    var k = (ev.key || "").toLowerCase(), mod = ev.ctrlKey || ev.metaKey;
+    if (k === "f12" || (mod && "cvxapsu".indexOf(k) >= 0 && k.length === 1) || (mod && ev.shiftKey && "ijc".indexOf(k) >= 0 && k.length === 1)) {
+      ev.preventDefault(); ev.stopPropagation(); avisVerrou();
+    }
+  }, true);
+  var AVIS = null;
+  function avisVerrou() {
+    var a = document.getElementById("ns-avis");
+    if (!a) {
+      a = document.createElement("div"); a.id = "ns-avis";
+      a.setAttribute("style", "position:fixed;left:50%;bottom:1.5em;transform:translateX(-50%);background:#1d2433;color:#fff;padding:.6em 1em;border-radius:8px;z-index:9999;font-size:.95em");
+      document.body.appendChild(a);
+    }
+    a.textContent = "Copier, coller, sélectionner, le clic droit et l'impression sont désactivés pendant l'évaluation.";
+    clearTimeout(AVIS); AVIS = setTimeout(function () { a.remove(); }, 2600);
+  }
+  (function () {
+    var st = document.createElement("style");
+    st.textContent = "body.ns-verrou #copie{-webkit-user-select:none;user-select:none}" +
+      "body.ns-verrou #copie input,body.ns-verrou #copie textarea{-webkit-user-select:text;user-select:text}" +
+      "@media print{body.ns-verrou *{display:none!important}}";
+    document.head.appendChild(st);
+  })();
+
   async function vueSession(sid) {
     var s = S.sessions.filter(function (x) { return x.sid === sid; })[0];
     if (!s) return (location.hash = "#/accueil");
@@ -835,7 +1082,7 @@
     ACTIVE = s; journal(s, "ouverture"); sauverBientot();
     var lecture = false, h = '<div class="bandeau-fiche"><span><strong>' + esc(ev.titre) + "</strong> · tentative " + s.tentative +
       '</span><span>Temps restant : <span class="chrono" id="chrono"></span></span><span id="compte"></span></div>';
-    h += '<form id="copie" onsubmit="return false">';
+    h += '<form id="copie">';
     if (s.questions) {
       for (var i = 0; i < s.questions.length; i++) {
         var q = qParId[s.questions[i]];
@@ -855,11 +1102,13 @@
       h += "<h2>Vos constats</h2>" + l.controles.map(function (k, i) { return blocControle(l, k, i, s.reponses[k.id], false); }).join("");
     }
     h += "</form>";
-    h += '<div class="carte"><p class="petit">Vos réponses sont enregistrées sur cet appareil à chaque saisie.</p><div class="actions">' +
+    h += '<div class="carte"><p class="petit">' + (SRV ? "Vos réponses sont enregistrées sur cet appareil et sur le serveur de votre organisation à chaque saisie." : "Vos réponses sont enregistrées sur cet appareil à chaque saisie.") + '</p><div class="actions">' +
       '<button class="btn" id="remettre">Enregistrer et terminer</button>' +
-      '<button class="btn second" id="quitter">Quitter sans enregistrer</button></div></div>';
+      '<button class="btn second" id="quitter">Quitter sans enregistrer</button></div>' +
+      (s.duree ? '<p class="petit doux" id="mini"></p>' : "") + "</div>";
     cadre("accueil", h);
     var f = $("copie");
+    f.onsubmit = function (ev3) { ev3.preventDefault(); return false; };   // Entrée dans un champ ne recharge pas la page (pas de script en ligne : CSP)
     function lire(ev2) {
       var el = ev2.target; if (!el.name) return;
       if (String(el.value).trim() === "") delete s.reponses[el.name]; else s.reponses[el.name] = el.value;
@@ -870,25 +1119,42 @@
     $("compte").textContent = nbReponses(s) + " / " + nbAttendues(s) + " répondues";
     $("remettre").onclick = async function () {
       var manque = nbAttendues(s) - nbReponses(s);
-      if (!confirm((manque > 0 ? manque + " question(s) sans réponse.\n\n" : "") + "Enregistrer et terminer ? Votre copie sera verrouillée : vous ne pourrez plus la modifier, seulement l'exporter.")) return;
+      var ecoule = Math.max(0, (horloge() - Date.parse(s.debut)) / 1000);
+      if (s.duree && ecoule < tempsMini(s)) return alerteAttente(s, manque);
+      if (!sansSortie(function () { return confirm((manque > 0 ? manque + " question(s) sans réponse.\n\n" : "") + "Enregistrer et terminer ? Votre copie sera verrouillée : vous ne pourrez plus la modifier, seulement l'exporter."); })) return;
       await terminer(s, "remise", "eleve");
     };
     $("quitter").onclick = async function () {
-      if (!confirm("Quitter sans enregistrer ?\n\nRien n'est remis. Vos réponses restent sur cet appareil et vous pourrez reprendre jusqu'à " +
-        heure(s.echeance) + ". Passé ce délai, la session sera close sans être remise ; elle compte comme une tentative.")) return;
-      journal(s, "quitter sans enregistrer"); ACTIVE = null; clearInterval(CHRONO); await sauver(); location.hash = "#/accueil";
+      var verr = VERROU && VERROU.s === s, n1 = verr ? (VERROU.sorties || 0) + 1 : 0;
+      if (!sansSortie(function () { return confirm("Quitter sans enregistrer ?\n\nRien n'est remis. Vos réponses restent sur cet appareil et vous pourrez reprendre jusqu'à " +
+        heure(s.echeance) + ". Passé ce délai, la session sera close sans être remise ; elle compte comme une tentative." +
+        (verr ? "\n\nQuitter compte comme une sortie de page (" + n1 + " sur " + SORTIES_MAX + ")." + (n1 >= SORTIES_MAX ? " C'est la 3e : votre copie sera remise d'office." : "") : "")); })) return;
+      if (verr) {
+        await depart("quitter");
+        if (s.statut !== "en_cours") return;
+        if (VERROU) VERROU.hors = null;
+      }
+      journal(s, "quitter sans enregistrer"); leverVerrou(); ACTIVE = null; clearInterval(CHRONO); await sauver(); location.hash = "#/accueil";
     };
     clearInterval(CHRONO);
     function tic() {
-      var r = (Date.parse(s.echeance) - Date.now()) / 1000;
+      var r = (Date.parse(s.echeance) - horloge()) / 1000;
       var c = $("chrono"); if (c) c.textContent = reste(r);
+      var mi = $("mini"), bt = $("remettre");
+      if (mi && bt) {
+        var att = tempsMini(s) - (horloge() - Date.parse(s.debut)) / 1000;
+        if (att > 0) { bt.classList.add("second"); mi.textContent = "La remise s'ouvre à la moitié du temps prévu : encore " + mmss(att) + ". Relisez votre copie en attendant."; }
+        else { bt.classList.remove("second"); mi.textContent = "La moitié du temps prévu est écoulée : vous pouvez remettre votre copie."; }
+      }
       if (r <= 0) { clearInterval(CHRONO); terminer(s, "remise", "temps"); }
     }
     tic(); CHRONO = setInterval(tic, 1000);
+    if (!VERROU || VERROU.s !== s) poserVerrou(s);
   }
 
   async function terminer(s, statut, motif) {
     if (s.statut !== "en_cours") return;
+    if (VERROU && VERROU.s === s) leverVerrou();
     clearInterval(CHRONO); clearTimeout(SAUVE);
     var f = $("copie");
     if (f) Array.prototype.forEach.call(f.elements, function (el) {
@@ -898,12 +1164,45 @@
       else delete s.reponses[el.name];
     });
     var avant = FC ? moduleEtat(s.ch, periode()).valide : false;
-    s.statut = statut; s.motif = motif; s.fin = maintenant();
-    if (FC && statut === "remise") { s.score = await noter(s); s.periode = periode(s.fin); }
-    journal(s, statut === "remise" ? (motif === "temps" ? "remise automatique : temps écoulé" : "remise par l'étudiant") : statut);
+    if (s.srv && statut === "remise") {
+      // le serveur corrige : la copie n'est verrouillée qu'une fois sa réponse reçue
+      var t;
+      try { t = await SRV.soumettre(s.srv, s.reponses, motif === "sorties" || motif === "temps" ? motif : "eleve"); }
+      catch (e) {
+        if (/^Il est trop tôt pour remettre/.test(e.message || "")) {   // temps minimal non écoulé selon le serveur : la copie reste ouverte
+          journal(s, "remise refusée par le serveur avant le temps minimal"); await sauver();
+          alert(e.message); vueSession(s.sid); return;
+        }
+        if (e.statut === 400 || e.statut === 409) {          // tentative close côté serveur (délai) : on reprend son état
+          await reconcilier(); await sauver(true);
+          alert(e.message); location.hash = "#/accueil"; return;
+        }
+        journal(s, "remise refusée : " + e.message); await sauver();
+        alert("La copie n'a pas pu être remise : le serveur ne répond pas. Vos réponses restent sur cet appareil. Vérifiez la connexion puis cliquez de nouveau sur « Enregistrer et terminer » avant la fin du temps.");
+        if (motif === "temps") setTimeout(function () { terminer(s, statut, motif); }, 10000);
+        else vueSession(s.sid);
+        return;
+      }
+      if (t.maintenant) DECALAGE = Date.parse(t.maintenant) - Date.now();
+      depuisServeur(t);
+      s.motif = motif;
+    } else {
+      s.statut = statut; s.motif = motif; s.fin = maintenant();
+    }
+    if (FC && statut === "remise" && !s.srv) { s.score = await noter(s); s.periode = periode(s.fin); }
+    journal(s, statut === "remise" ? (motif === "temps" ? "remise automatique : temps écoulé" : motif === "sorties" ? "remise d'office : " + SORTIES_MAX + " sorties de page" : "remise par l'étudiant") : statut);
     ACTIVE = null;
-    await sauver();
+    await sauver(true);
+    // Serveur NDAP SUKULU (si présent) : la tentative terminée est annoncée pour remonter au tableau de bord.
+    if (!SRV) try {
+      var etat = FC ? moduleEtat(s.ch, periode()) : null;
+      window.dispatchEvent(new CustomEvent("ns:tentative", { detail: { eval: s.eval, ch: s.ch, type: s.type, statut: s.statut, tentative: s.tentative || null,
+        motif: s.motif || "", score: s.score == null ? null : s.score, debut: s.debut || s.ouvert || null, fin: s.fin,
+        valide: etat ? !!etat.valide : null, moyenne: etat ? etat.moyenne : null, devient_valide: etat ? (!avant && !!etat.valide) : false } }));
+    } catch (e) { /* aucun serveur : rien à faire */ }
     if (motif === "temps") alert("Temps écoulé : votre copie a été enregistrée et remise automatiquement.");
+    if (motif === "sorties") fenetre("Copie remise d'office", "<p>Vous avez quitté la page de l'évaluation " + SORTIES_MAX + " fois. " +
+      "Comme annoncé, votre copie a été remise d'office dans l'état où elle se trouvait. Elle est signalée au formateur, avec l'heure et la durée de chaque sortie.</p>");
     if (ACAD && s.questions && evParId[s.eval] && finies(s.eval).length >= evParId[s.eval].tentatives)
       fenetre(s.type === "examen" ? "Examen clos" : "Chapitre clos", "<p>Vous avez utilisé votre dernière tentative. " + (s.type === "examen" ? "L'examen et sa partie sont clos." : "Le chapitre est clos.") +
         " Note retenue : <strong>" + pc(noteRetenue(s.eval)) + "</strong>.</p><p>La correction se consulte une seule fois depuis « Mes évaluations », bouton « Regarder la correction ».</p>");
@@ -1008,7 +1307,7 @@
   function vueRemisesApres() { setTimeout(vueRemises, 1500); }
   function message(id, t, c) { var e = $(id); if (e) { e.className = "message " + (c || ""); e.textContent = t; } }
 
-  async function exporter(sessions) {
+  async function exporter(sessions, suffixe) {
     if (DEMO) throw new Error("le compte de démonstration ne remet aucun fichier");
     if (!I || !I.cle_publique) throw new Error(FC ? "clé du formateur absente de cette version : il doit générer les identifiants de la classe depuis son poste" : "clé de l'enseignant absente de cette version");
     var cree = maintenant();
@@ -1027,7 +1326,7 @@
     f.sig = await K.signer(CLES.mac, K.texteASigner(f));
     var d = new Date(), deux = function (x) { return ("0" + x).slice(-2); };
     var horodatage = d.getFullYear() + deux(d.getMonth() + 1) + deux(d.getDate()) + "_" + deux(d.getHours()) + deux(d.getMinutes());
-    var nom = "NDAP_SUKULU_" + C.code + "_" + U.matricule.replace(/\W+/g, "") + "_" + horodatage + ".json";
+    var nom = "NDAP_SUKULU_" + C.code + "_" + U.matricule.replace(/\W+/g, "") + (suffixe || "") + "_" + horodatage + ".json";
     var a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(f)], { type: "application/json" }));
     a.download = nom; document.body.appendChild(a); a.click(); a.remove();
@@ -1320,12 +1619,14 @@
       '<div class="actions"><a class="btn petit second" href="#/deconnexion">Se déconnecter</a></div></div>';
     if (DEMO) h += carteInscription();
     if (!DEMO && window.NS_CHANGER_MDP) h += '<h2>Changer mon mot de passe</h2><div class="carte">' +
-      '<p class="message avert"><strong>À savoir avant de changer.</strong> Le nouveau mot de passe ne vaut que sur l\'appareil et dans le navigateur où vous l\'avez changé. Sur un autre appareil ou dans un autre navigateur, c\'est toujours le mot de passe remis par votre formateur qui ouvre votre compte. Si vous videz ce navigateur, le nouveau mot de passe est perdu.</p>' +
-      (window.NS_MDP_LOCAL && window.NS_MDP_LOCAL() ? '<p class="petit">Vous avez déjà changé votre mot de passe sur cet appareil.</p>' : "") +
+      (window.NS_SERVEUR
+        ? '<p class="message">Le nouveau mot de passe est enregistré sur le serveur de votre entité. Il remplace l\'ancien sur tous les appareils et dans tous les navigateurs, dès votre prochaine connexion.</p>'
+        : '<p class="message avert"><strong>À savoir avant de changer.</strong> Le nouveau mot de passe ne vaut que sur l\'appareil et dans le navigateur où vous l\'avez changé. Sur un autre appareil ou dans un autre navigateur, c\'est toujours le mot de passe remis par votre formateur qui ouvre votre compte. Si vous videz ce navigateur, le nouveau mot de passe est perdu.</p>' +
+          (window.NS_MDP_LOCAL && window.NS_MDP_LOCAL() ? '<p class="petit">Vous avez déjà changé votre mot de passe sur cet appareil.</p>' : "")) +
       '<form id="f-mdp" autocomplete="off">' +
       '<label class="champ">Mot de passe actuel<input type="password" id="mdp-ancien" autocomplete="current-password" required></label>' +
-      '<label class="champ">Nouveau mot de passe (8 caractères au moins)<input type="password" id="mdp-nouveau" autocomplete="new-password" minlength="8" required></label>' +
-      '<label class="champ">Confirmer le nouveau mot de passe<input type="password" id="mdp-confirme" autocomplete="new-password" minlength="8" required></label>' +
+      '<label class="champ">Nouveau mot de passe (' + (window.NS_SERVEUR ? "10 caractères au moins, avec une lettre et un chiffre" : "8 caractères au moins") + ')<input type="password" id="mdp-nouveau" autocomplete="new-password" minlength="' + (window.NS_SERVEUR ? 10 : 8) + '" required></label>' +
+      '<label class="champ">Confirmer le nouveau mot de passe<input type="password" id="mdp-confirme" autocomplete="new-password" minlength="' + (window.NS_SERVEUR ? 10 : 8) + '" required></label>' +
       '<div class="actions"><button class="btn" type="submit">Changer le mot de passe</button></div></form><p id="msg-mdp"></p>' +
       '<p class="petit doux">Vos résultats restent lisibles après le changement. Le mode d\'emploi, rubrique « Changer son mot de passe », reprend ces explications.</p></div>';
     if (CFG.protection_donnees && (!DEMO || CFG.protection_donnees.demo)) h += '<h2>Vos données personnelles</h2><div class="carte"><p>' + (S.consentement && S.consentement.accord ? "Consentement donné le " + dateFr(S.consentement.date) + " (note version " + esc(S.consentement.version) + ")." : "Aucun consentement enregistré.") +
@@ -1352,7 +1653,7 @@
       ev.preventDefault();
       var n = $("mdp-nouveau").value;
       if (n !== $("mdp-confirme").value) { message("msg-mdp", "Les deux saisies du nouveau mot de passe diffèrent.", "ko"); return; }
-      try { await window.NS_CHANGER_MDP($("mdp-ancien").value, n); $("f-mdp").reset(); message("msg-mdp", "Mot de passe changé. Utilisez-le à votre prochaine connexion sur cet appareil. Ailleurs, le mot de passe remis par votre formateur reste valable.", "ok"); }
+      try { await window.NS_CHANGER_MDP($("mdp-ancien").value, n); $("f-mdp").reset(); message("msg-mdp", window.NS_SERVEUR ? "Mot de passe changé. Utilisez-le à votre prochaine connexion, sur n'importe quel appareil." : "Mot de passe changé. Utilisez-le à votre prochaine connexion sur cet appareil. Ailleurs, le mot de passe remis par votre formateur reste valable.", "ok"); }
       catch (e) { message("msg-mdp", "Changement refusé : " + e.message + ".", "ko"); }
     };
     if ($("cd-retirer")) $("cd-retirer").onclick = async function () {
@@ -1392,6 +1693,11 @@
   function router() {
     if (ACTIVE && ACTIVE.statut === "en_cours") {
       var cible = location.hash;
+      if (cible !== "#/session/" + ACTIVE.sid && VERROU && VERROU.s === ACTIVE) {
+        history.replaceState(null, "", "#/session/" + ACTIVE.sid);
+        sansSortie(function () { alert("Pendant l'évaluation, vous ne pouvez pas changer de page. Remettez votre copie, ou utilisez « Quitter sans enregistrer » en bas de page (cela compte comme une sortie)."); });
+        return;
+      }
       if (cible !== "#/session/" + ACTIVE.sid) {
         if (!confirm("Quitter la session en cours ? Rien n'est remis ; vous pourrez la reprendre jusqu'à " + heure(ACTIVE.echeance) + ".")) {
           history.replaceState(null, "", "#/session/" + ACTIVE.sid); return;
@@ -1450,7 +1756,7 @@
       f.style.cssText = "position:fixed;inset:0;z-index:10001;background:rgba(1,20,45,.82);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto";
       f.innerHTML = '<div class="carte" style="max-width:720px;width:100%;max-height:92vh;overflow:auto;margin:0">' +
         '<h2 style="margin-top:0">Protection de vos données personnelles</h2>' +
-        '<p class="petit doux">Note d\'information, version ' + esc(P.version) + ". Loi n° 2024/017 du 23 décembre 2024 portant protection des données à caractère personnel au Cameroun.</p>" +
+        '<p class="petit doux">Note d\'information, version ' + esc(P.version) + ". Loi n° 2024/017 du 23 décembre 2024 relative à la protection des données à caractère personnel au Cameroun.</p>" +
         "<ul>" + (P.resume || []).map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" +
         (C.protection_donnees_lien ? '<p><a href="' + esc(C.protection_donnees_lien) + '" target="_blank" rel="noopener">Lire la note complète</a></p>' : "") +
         '<label style="display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-weight:600"><input type="checkbox" id="cd-case" style="margin-top:4px">' +

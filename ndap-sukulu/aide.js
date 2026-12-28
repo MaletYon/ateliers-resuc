@@ -46,7 +46,13 @@
       note("Pour ne plus déplacer les fichiers", "Dans les paramètres de votre navigateur, rubrique Téléchargements, activez « Toujours demander où enregistrer les fichiers ». Vous choisirez alors le dossier Exports à chaque export.")
   };
   // Changement de mot de passe (Paramètres) et sa limite, expliquée avant que l'utilisateur ne s'y engage.
-  var MOTDEPASSE = {
+  var MOTDEPASSE = window.NS_SERVEUR ? {
+    id: "motdepasse", titre: "Changer son mot de passe",
+    html: "<p>Dans <strong>Paramètres</strong>, rubrique <strong>Changer mon mot de passe</strong>, saisissez votre mot de passe actuel, puis deux fois le nouveau, de 10 caractères au moins, avec une lettre et un chiffre.</p>" +
+      ul(["Le nouveau mot de passe est enregistré sur le serveur de votre entité : il vaut sur tous les appareils et dans tous les navigateurs.",
+          "Vos sessions, vos résultats, vos badges et vos attestations restent lisibles après le changement.",
+          "En cas d'oubli, demandez un nouveau mot de passe à votre formateur ou au gestionnaire de la plateforme."])
+  } : {
     id: "motdepasse", titre: "Changer son mot de passe",
     html: "<p>Dans <strong>Paramètres</strong>, rubrique <strong>Changer mon mot de passe</strong>, saisissez votre mot de passe actuel, puis deux fois le nouveau, de 8 caractères au moins.</p>" +
       note("À savoir avant de changer", "Le nouveau mot de passe ne vaut que sur l'appareil et dans le navigateur où vous l'avez changé. Sur un autre appareil ou dans un autre navigateur, c'est toujours le mot de passe remis par votre formateur qui ouvre votre compte. Si vous videz ce navigateur, le nouveau mot de passe est perdu et celui du formateur redevient le seul valable.") +
@@ -95,7 +101,7 @@
         "<p>Les labs ne sont proposés que sur ordinateur.</p>" +
         "<p><strong>Si l'adresse est bloquée par le réseau de l'école</strong></p><p>Utilisez l'adresse de secours <code>https://raw.githack.com/MaletYon/&lt;dépôt&gt;/main/ndap-sukulu/</code>, ou travaillez avec l'archive hors ligne.</p>" },
     { id: "connexion", titre: "Se connecter",
-      html: ol(["Saisissez votre <strong>Matricule</strong>, tel qu'il figure sur le coupon remis par votre enseignant.",
+      html: ol(["Saisissez votre <strong>Matricule</strong>, tel qu'il figure sur le coupon remis par " + (((window.NS_DATA || {}).cours || {}).vocabulaire ? "votre formateur." : "votre enseignant."),
                 "Saisissez votre <strong>Mot de passe</strong> en respectant exactement les majuscules et les minuscules.",
                 "Cliquez sur <strong>Se connecter</strong>."]) +
         ul(["La vérification se fait sur votre appareil : la connexion fonctionne même sans réseau.",
@@ -281,9 +287,9 @@
         html: ol(["Saisissez votre <strong>identifiant</strong>, tel qu'il vous a été remis avec votre mot de passe.",
                   "Saisissez votre <strong>mot de passe</strong> en respectant exactement les majuscules et les minuscules.",
                   "Cliquez sur <strong>Se connecter</strong>."]) +
-          ul(["La vérification se fait sur votre appareil : la connexion fonctionne même sans réseau.",
+          ul([window.NS_SERVEUR ? "La vérification se fait sur le serveur de votre organisation : le réseau de la salle doit être disponible." : "La vérification se fait sur votre appareil : la connexion fonctionne même sans réseau.",
               "Après cinq erreurs, la connexion est suspendue quelques secondes, puis de plus en plus longtemps.",
-              "Fermer l'onglet vous déconnecte. Vos tentatives restent enregistrées."]) +
+              window.NS_SERVEUR ? "Votre progression est gardée sur le serveur : vous la retrouvez telle quelle sur n'importe quel poste ou navigateur, tentatives comprises." : "Fermer l'onglet vous déconnecte. Vos tentatives restent enregistrées."]) +
           note("Votre mot de passe est personnel", "Il ouvre aussi le contenu de la formation et protège vos résultats. Ne le communiquez à personne. Si vous l'avez perdu, demandez-en un nouveau à la personne qui vous a remis vos identifiants.") },
       { id: "ecran", titre: "Découvrir l'écran",
         html: tab(["Menu", "Ce que vous y trouvez"], [
@@ -318,10 +324,15 @@
             ["Vous cliquez sur Quitter sans enregistrer", "Vous pouvez reprendre tant que le délai court"],
             ["Le temps s'écoule pendant que vous travaillez", "La fiche est terminée et notée automatiquement"],
             ["Le délai expire alors que vous aviez quitté", "La tentative est close sans note et figure comme abandonnée"]]) +
-          ul(["Les tentatives sont <strong>illimitées</strong> : recommencez autant que vous le souhaitez.",
+          ul([(+fc.tentatives > 0 ? "Chaque fiche se passe <strong>" + fc.tentatives + " fois au plus</strong>." : "Les tentatives sont <strong>illimitées</strong> : recommencez autant que vous le souhaitez."),
               "Pour chaque fiche, " + retenue + " est retenue.",
               "Les questions sont tirées au sort à chaque tentative.",
-              "Une seule session peut être en cours à la fois."]) +
+              "Une seule session peut être en cours à la fois."].concat(window.NS_SERVEUR ? [
+              "Le serveur tire vos questions, tient la minuterie, compte vos tentatives et corrige votre copie : changer de poste ou de navigateur ne donne pas de tentative de plus.",
+              "La remise ne s'ouvre qu'à la moitié du temps prévu. Avant, une fenêtre vous invite à relire votre copie et affiche le temps qui reste à attendre.",
+              "Les fiches notées et les examens se passent en plein écran. Copier, coller, sélectionner, le clic droit et l'impression y sont désactivés.",
+              "Chaque sortie de la page est comptée (autre onglet, autre fenêtre, sortie du plein écran, Quitter sans enregistrer). Avertissement à la 1re et à la 2e sortie ; à la 3e, la copie est remise d'office et signalée au formateur. Le mode Réviser reste libre.",
+              "Si le réseau coupe au moment de remettre, vos réponses restent sur le poste : cliquez de nouveau sur Enregistrer et terminer dès qu'il revient, avant la fin du temps."] : [])) +
           note("Note minimale atteinte", "Dès que la note d'un module atteint " + seuil + " %" + (tri ? " pour le trimestre" : "") + ", une fenêtre vous l'annonce. Vous pouvez vous arrêter là pour ce module" + (tri ? " et ce trimestre" : "") + ", ou continuer à vous entraîner.") },
       { id: "lab", titre: "Faire un lab (sur ordinateur)",
         html: "<p>Chaque lab met en situation le rapport type du module, sur les pièces d'une organisation fictive.</p>" +

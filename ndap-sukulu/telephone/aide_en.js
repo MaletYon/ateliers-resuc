@@ -46,7 +46,13 @@
       note("To stop moving files", "In your browser settings, Downloads section, turn on \"Always ask where to save files\". You will then choose the Exports folder at each export.")
   };
   // Changement de mot de passe (Paramètres) et sa limite, expliquée avant que l'utilisateur ne s'y engage.
-  var MOTDEPASSE = {
+  var MOTDEPASSE = window.NS_SERVEUR ? {
+    id: "motdepasse", titre: "Changing your password",
+    html: "<p>In <strong>Settings</strong>, under <strong>Change my password</strong>, enter your current password, then the new one twice: at least 10 characters, with one letter and one digit.</p>" +
+      ul(["The new password is stored on your organisation's server: it works on every device and in every browser.",
+          "Your sessions, your results, your badges and your certificates remain readable after the change.",
+          "If you forget it, ask your trainer or the platform manager for a new password."])
+  } : {
     id: "motdepasse", titre: "Changing your password",
     html: "<p>In <strong>Settings</strong>, section <strong>Change my password</strong>, enter your current password, then the new one twice, with at least 8 characters.</p>" +
       note("Know this before changing", "The new password works only on the device and in the browser where you changed it. On another device or in another browser, the password given by your trainer still opens your account. If you clear this browser, the new password is lost and the trainer's password becomes the only valid one again.") +
@@ -95,7 +101,7 @@
         "<p>Labs are offered only on a computer.</p>" +
         "<p><strong>If the address is blocked by the school network</strong></p><p>Use the backup address <code>https://raw.githack.com/MaletYon/&lt;repository&gt;/main/ndap-sukulu/</code>, or work with the offline archive.</p>" },
     { id: "connexion", titre: "Signing in",
-      html: ol(["Enter your <strong>Registration number</strong>, as it appears on the slip given by your teacher.",
+      html: ol(["Enter your <strong>Registration number</strong> exactly as it appears on the slip given by " + (((window.NS_DATA || {}).cours || {}).vocabulaire ? "your trainer." : "your teacher."),
                 "Enter your <strong>Password</strong>, respecting upper and lower case exactly.",
                 "Click on <strong>Sign in</strong>."]) +
         ul(["The check is done on your device: signing in works even without a network.",
@@ -281,9 +287,9 @@
         html: ol(["Enter your <strong>identifier</strong>, as it was given to you with your password.",
                   "Enter your <strong>password</strong>, respecting upper and lower case exactly.",
                   "Click on <strong>Sign in</strong>."]) +
-          ul(["The check is done on your device: signing in works even without a network.",
+          ul([window.NS_SERVEUR ? "The check is done by your organisation's server: the room network must be available." : "The check is done on your device: signing in works even without a network.",
               "After five errors, signing in is suspended for a few seconds, then for longer and longer.",
-              "Closing the tab signs you out. Your attempts remain saved."]) +
+              window.NS_SERVEUR ? "Your progress is kept on the server: you find it exactly as you left it on any computer or browser, attempts included." : "Closing the tab signs you out. Your attempts remain saved."]) +
           note("Your password is personal", "It also opens the course content and protects your results. Do not share it with anyone. If you have lost it, ask for a new one from the person who gave you your credentials.") },
       { id: "ecran", titre: "Discovering the screen",
         html: tab(["Menu", "What you find there"], [
@@ -318,10 +324,15 @@
             ["You click on Leave without saving", "You can resume while the time is running"],
             ["The time runs out while you are working", "The question sheet is finished and marked automatically"],
             ["The time limit expires after you had left", "The attempt is closed without a mark and appears as abandoned"]]) +
-          ul(["Attempts are <strong>unlimited</strong>: start again as often as you wish.",
+          ul([(+fc.tentatives > 0 ? "Each question sheet can be taken <strong>" + fc.tentatives + " times at most</strong>." : "Attempts are <strong>unlimited</strong>: start again as often as you wish."),
               "For each question sheet, " + retenue + " is counted.",
               "Questions are drawn at random at each attempt.",
-              "Only one session can be in progress at a time."]) +
+              "Only one session can be in progress at a time."].concat(window.NS_SERVEUR ? [
+              "The server draws your questions, keeps the timer, counts your attempts and marks your answer sheet: changing computer or browser does not give you an extra attempt.",
+              "Submission only opens once half of the planned time has passed. Before that, a window invites you to reread your paper and shows how long you still have to wait.",
+              "Graded question sheets and exams are taken in full screen. Copying, pasting, selecting, right-clicking and printing are disabled there.",
+              "Each time you leave the page is counted (another tab, another window, leaving full screen, Leave without saving). A warning the 1st and 2nd time; the 3rd time, the paper is submitted automatically and reported to the trainer. Review mode stays free.",
+              "If the network fails when you hand in, your answers stay on the computer: click Save and finish again as soon as it is back, before the time runs out."] : [])) +
           note("Minimum mark reached", "As soon as the mark of a module reaches " + seuil + " %" + (tri ? " for the term" : "") + ", a window tells you. You may stop there for this module" + (tri ? " and this term" : "") + ", or keep practising.") },
       { id: "lab", titre: "Doing a lab (on a computer)",
         html: "<p>Each lab puts the module's standard report into practice, on the documents of a fictitious organisation.</p>" +
